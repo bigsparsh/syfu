@@ -6,6 +6,7 @@ from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
 from langchain_chroma import Chroma
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai.chat_models import GoogleRateLimitError
 from dotenv import load_dotenv
 from pprint import pprint
 from syfu.core.db import init_db
@@ -17,9 +18,21 @@ load_dotenv()
 soul = open("./test/info/soul.md", "r").read()
 pprint(soul)
 
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.1-flash-lite",
-)
+GEMINI_LITE_MODELS = [
+    m.strip()
+    for m in os.getenv(
+        "SYFU_GEMINI_MODELS",
+        "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite",
+    ).split(",")
+    if m.strip()
+]
+
+
+def _build_llm(model: str):
+    return ChatGoogleGenerativeAI(model=model)
+
+
+llm = _build_llm(GEMINI_LITE_MODELS[0])
 
 # llm = ChatGroq(
 #     model="gemini-3.5-flash",
@@ -77,7 +90,10 @@ tools = [
 ]
 tos = {t.name: t for t in tools}
 
-llm = llm.bind_tools(tools)
+llm = llm.bind_tools(tools).with_fallbacks(
+    [_build_llm(model).bind_tools(tools) for model in GEMINI_LITE_MODELS[1:]],
+    exceptions_to_handle=(GoogleRateLimitError,),
+)
 
 from langchain.messages import AnyMessage, SystemMessage, ToolMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
@@ -129,7 +145,10 @@ async def tool_node(state: dict):
         if tool_call["name"] == "create_tasks":
             task = await _execute_tool(
                 get_tasks_by_title,
-                {"title": [x["title"] for x in tool_call["args"]["tasks"]]}
+                {
+                    "title": [x["title"] for x in tool_call["args"]["tasks"]],
+                    "prompt_id": state["prompt_id"],
+                },
             )
             if task:
                 msg = ToolMessage(content=f"{task}", tool_call_id=tool_call["id"])
@@ -140,7 +159,10 @@ async def tool_node(state: dict):
         if tool_call["name"] == "create_projects":
             project = await _execute_tool(
                 get_projects_by_title,
-                {"title": [x["title"] for x in tool_call["args"]["projects"]]}
+                {
+                    "title": [x["title"] for x in tool_call["args"]["projects"]],
+                    "prompt_id": state["prompt_id"],
+                },
             )
             if project:
                 msg = ToolMessage(content=f"{project}", tool_call_id=tool_call["id"])
@@ -151,7 +173,10 @@ async def tool_node(state: dict):
         if tool_call["name"] == "create_time_slots":
             slot = await _execute_tool(
                 get_time_slots_by_title,
-                {"title": [x["title"] for x in tool_call["args"]["timeSlots"]]}
+                {
+                    "title": [x["title"] for x in tool_call["args"]["timeSlots"]],
+                    "prompt_id": state["prompt_id"],
+                },
             )
             if slot:
                 msg = ToolMessage(content=f"{slot}", tool_call_id=tool_call["id"])

@@ -102,6 +102,7 @@ def create_tasks(tasks: list[TaskItem], prompt_id: str) -> str:
     """
 
     print("[tool-invoke][create_tasks]")
+    input_log = json.dumps([t.model_dump(mode="json") for t in tasks])
     with Session(db) as session:
         tasks = [Task(**d.model_dump()) for d in tasks]
         session.add_all(tasks)
@@ -111,7 +112,7 @@ def create_tasks(tasks: list[TaskItem], prompt_id: str) -> str:
         res = json.dumps(
             [TaskItem.model_validate(t).model_dump(mode="json") for t in tasks]
         )
-        create_tool_log("create_tasks", json.dumps(tasks), res, prompt_id)
+        create_tool_log("create_tasks", input_log, res, prompt_id)
         return res
         
 
@@ -199,5 +200,5 @@ def update_tasks(tasks: list[UpdateTaskSchema], prompt_id: str) -> str:
         session.commit()
 
     res = f"Successfully updated all the entries of the IDs {[x['id'] for x in tasks]}"
-    create_tool_log("update_tasks", json.dumps(tasks), res, prompt_id)
+    create_tool_log("update_tasks", json.dumps(tasks, default=str), res, prompt_id)
     return res
