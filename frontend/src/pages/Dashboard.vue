@@ -47,22 +47,8 @@
       <div class="flex-1 p-5 min-h-0 overflow-y-auto">
         <HomeView v-if="active === 'home'" class="lg:h-full" />
         <TasksView v-else-if="active === 'tasks'" class="lg:h-full" />
-        <PlaceholderView
-          v-else-if="active === 'projects'"
-          icon="projects"
-          title="Projects"
-          description="Every project, its milestones and the tasks that keep it moving — one sharp board, no clutter."
-          :chips="['Active', 'Archived', 'Milestones']"
-          class="lg:h-full"
-        />
-        <PlaceholderView
-          v-else-if="active === 'timetable'"
-          icon="timetable"
-          title="Timetable"
-          description="A full week view of your schedule. Drag blocks, resolve overlaps, and protect your deep-work hours."
-          :chips="['Week', 'Month', 'Gantt']"
-          class="lg:h-full"
-        />
+        <ProjectsView v-else-if="active === 'projects'" class="lg:h-full" />
+        <TimetableView v-else-if="active === 'timetable'" class="lg:h-full" />
         <PlaceholderView
           v-else-if="active === 'suggestions'"
           icon="suggestions"
@@ -91,6 +77,8 @@ import Sidebar from './dashboard/Sidebar.vue'
 import HomeView from './dashboard/HomeView.vue'
 import ChatView from './dashboard/ChatView.vue'
 import TasksView from './dashboard/TasksView.vue'
+import ProjectsView from './dashboard/ProjectsView.vue'
+import TimetableView from './dashboard/TimetableView.vue'
 import PlaceholderView from './dashboard/PlaceholderView.vue'
 import Icon from '../components/Icon.vue'
 

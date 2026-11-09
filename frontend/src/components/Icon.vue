@@ -38,6 +38,7 @@ import trash from 'lucide-static/icons/trash.svg?raw'
 import search from 'lucide-static/icons/search.svg?raw'
 import circle from 'lucide-static/icons/circle.svg?raw'
 import circleCheck from 'lucide-static/icons/circle-check.svg?raw'
+import refreshCw from 'lucide-static/icons/refresh-cw.svg?raw'
 
 const ICONS: Record<string, string> = {
   home,
@@ -68,6 +69,7 @@ const ICONS: Record<string, string> = {
   search,
   circle,
   circleCheck,
+  refresh: refreshCw,
 }
 
 const props = defineProps<{ name: string; size?: number }>()

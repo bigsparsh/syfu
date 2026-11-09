@@ -25,7 +25,9 @@ def _resolve_brain_path(file_path: str) -> Path:
     target = (BRAIN_DIR / file_path).resolve()
     target.relative_to(BRAIN_DIR.resolve())
     if target == INDEX_FILE.resolve():
-        raise ValueError("index.md is managed automatically, use update_index to edit it")
+        raise ValueError(
+            "index.md is managed automatically, use update_index to edit it"
+        )
     return target
 
 
@@ -86,7 +88,7 @@ def list_brain(folder: str = "") -> str:
     print("[tool-invoke][list-brain]")
     return subprocess.run(
         ["ls", "-la"], cwd=BRAIN_DIR / folder, capture_output=True, text=True
-    )
+    ).stdout
 
 
 @tool()

@@ -1,53 +1,608 @@
 <template>
   <div class="h-full w-full flex flex-col">
-    <!-- mock thread header -->
-    <div class="h-11 flex items-center gap-2 px-4 border-b border-white/15 shrink-0">
-      <Icon name="chat" :size="15" class="text-white" />
+    <!-- thread header -->
+    <div class="relative h-12 flex items-center gap-2 px-4 border-b border-white/15 shrink-0">
+      <Icon name="chat" :size="16" class="text-white" />
       <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Assistant</h2>
-      <span class="ml-auto flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500">
-        <span class="w-1.5 h-1.5 bg-white inline-block"></span> online
+      <span
+        v-if="promptId"
+        class="hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500 tabular-nums"
+        :title="promptId"
+      >
+        thread {{ promptId.slice(0, 8) }}
       </span>
+
+      <div class="ml-auto flex items-center gap-3">
+        <button
+          class="text-[10px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
+          :disabled="sending"
+          @click="newThread"
+        >
+          new
+        </button>
+        <button
+          class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-400 hover:text-white transition-colors"
+          @click="menuOpen = !menuOpen"
+        >
+          chats
+          <span class="px-1 py-0.5 bg-white/10 text-[9px] tabular-nums leading-none">
+            {{ threads.length }}
+          </span>
+        </button>
+        <span class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500">
+          <span class="w-1.5 h-1.5 bg-white inline-block"></span> online
+        </span>
+      </div>
+
+      <!-- click-away backdrop -->
+      <div v-if="menuOpen" class="fixed inset-0 z-10" @click="menuOpen = false"></div>
+
+      <!-- saved chats menu -->
+      <div
+        v-if="menuOpen"
+        class="absolute right-3 top-full z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[65vh] overflow-y-auto border border-white/20 bg-black shadow-2xl"
+      >
+        <div class="flex items-center justify-between px-3 py-2.5 border-b border-white/15">
+          <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-white">Saved chats</span>
+          <button
+            class="text-[9px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
+            :disabled="sending"
+            @click="newThread"
+          >
+            + new
+          </button>
+        </div>
+
+        <div class="divide-y divide-white/10">
+          <div v-for="t in sortedThreads" :key="t.id" class="flex items-stretch">
+            <button
+              class="flex-1 min-w-0 px-3 py-2.5 text-left border-l-2 transition-colors disabled:opacity-50"
+              :class="t.id === activeId
+                ? 'bg-white/10 border-white'
+                : 'border-transparent hover:bg-white/5'"
+              :disabled="sending"
+              @click="selectThread(t.id)"
+            >
+              <span class="flex items-baseline gap-2">
+                <span class="truncate text-[11px] font-semibold text-white">{{ t.title }}</span>
+                <span class="ml-auto shrink-0 text-[9px] text-zinc-500 tabular-nums">{{ when(t.updatedAt) }}</span>
+              </span>
+              <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
+            </button>
+            <button
+              class="shrink-0 px-2.5 text-[14px] text-zinc-600 hover:text-red-300 transition-colors disabled:opacity-30"
+              title="Delete chat"
+              :disabled="sending"
+              @click="removeThread(t.id)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- thread -->
-    <div class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
+    <div ref="scroller" class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
       <div
-        v-for="(m, i) in messages"
-        :key="i"
+        v-for="m in messages"
+        :key="m.id"
         v-motion
-        class="max-w-[70%] px-3.5 py-2 text-[13px] leading-relaxed"
-        :class="m.from === 'me'
-          ? 'bg-white text-black self-end'
-          : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start'"
+        class="max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
+        :class="[
+          m.from === 'me'
+            ? 'bg-white text-black self-end'
+            : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start',
+          !m.text && sending ? 'hidden' : '',
+        ]"
         :initial="{ opacity: 0, y: 10 }"
         :animate="{ opacity: 1, y: 0 }"
-        :transition="{ duration: 0.35, delay: 0.08 * i }"
+        :transition="{ duration: 0.25 }"
       >
-        {{ m.text }}
+        <MarkdownBody :content="m.text" />
+      </div>
+
+      <!-- transient tool / thinking status -->
+      <div
+        v-if="sending && status"
+        class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed bg-neutral-900 border border-white/15 text-zinc-400 self-start"
+      >
+        <span class="inline-flex items-center gap-2">
+          <span class="w-1.5 h-1.5 bg-white inline-block animate-pulse"></span>
+          {{ status }}
+        </span>
+      </div>
+
+      <div
+        v-if="error"
+        class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed border border-red-500/40 text-red-300 self-start"
+      >
+        {{ error }}
       </div>
     </div>
 
     <!-- composer -->
-    <div class="flex items-center gap-2 px-3 py-3 border-t border-white/15 shrink-0">
-      <input
-        disabled
-        placeholder="Ask SYFU to plan your day…"
-        class="flex-1 h-9 px-3 bg-transparent border border-white/15 text-white placeholder:text-zinc-500 outline-none"
-      />
-      <button class="h-9 px-4 text-[11px] font-bold uppercase tracking-wider bg-white text-black">
-        Send
-      </button>
+    <div class="border-t border-white/15 shrink-0">
+      <!-- markdown toolbar -->
+      <div class="flex flex-wrap items-center gap-1 px-3 pt-2">
+        <span class="mr-1 text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-500">Markdown</span>
+        <button
+          v-for="action in mdActions"
+          :key="action.label"
+          type="button"
+          :title="action.title"
+          class="h-6 min-w-6 px-1.5 border border-white/10 text-[10px] text-zinc-400 hover:border-white/30 hover:text-white transition-colors disabled:opacity-30"
+          :class="action.class"
+          :disabled="sending"
+          @click="action.run"
+        >
+          {{ action.label }}
+        </button>
+        <button
+          type="button"
+          class="ml-1 h-6 px-2 border text-[9px] font-bold uppercase tracking-wider transition-colors disabled:opacity-30"
+          :class="previewing
+            ? 'border-white bg-white text-black'
+            : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'"
+          :disabled="sending"
+          @click="togglePreview"
+        >
+          {{ previewing ? 'Edit' : 'Preview' }}
+        </button>
+        <span class="ml-auto hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-600">
+          Enter to send · Shift+Enter for a new line
+        </span>
+      </div>
+
+      <div class="flex items-end gap-2 px-3 pb-3 pt-2">
+        <!-- rendered markdown preview -->
+        <div
+          v-if="previewing"
+          class="flex-1 min-h-[104px] max-h-[240px] overflow-y-auto px-3.5 py-3 border border-white/15 bg-neutral-950 text-[14px] text-zinc-200"
+        >
+          <MarkdownBody v-if="draft.trim()" :content="draft" />
+          <p v-else class="text-zinc-500">Nothing to preview yet — switch to Edit and start typing.</p>
+        </div>
+
+        <!-- editor -->
+        <textarea
+          v-else
+          ref="inputEl"
+          v-model="draft"
+          :disabled="sending"
+          rows="3"
+          placeholder="Ask SYFU to plan your day… Markdown works here: **bold**, `code`, - lists"
+          class="flex-1 min-h-[104px] max-h-[240px] px-3.5 py-3 bg-transparent border border-white/15 text-white text-[14px] leading-relaxed placeholder:text-zinc-500 outline-none focus:border-white/40 disabled:opacity-60 resize-none overflow-y-auto"
+          @keydown="onComposerKeydown"
+          @input="autosize"
+        ></textarea>
+
+        <button
+          class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-white text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+          :disabled="sending || !draft.trim()"
+          @click="send"
+        >
+          {{ sending ? '…' : 'Send' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '../../components/Icon.vue'
+import MarkdownBody from '../../components/MarkdownBody.vue'
+import { streamChat } from '../../lib/chatApi'
 
-const messages = [
-  { from: 'ai', text: 'You have a light afternoon. Want me to prototype the task API endpoint?' },
-  { from: 'me', text: 'Yes — start with GET /api/tasks and the create flow.' },
-  { from: 'ai', text: 'Done. I built the full tasks router and wired it to the tools. It’s live under /api/tasks.' },
-  { from: 'me', text: 'Nice. Can we block a focus hour for shipping it tomorrow?' },
-] as const
+interface Message {
+  id: number
+  from: 'me' | 'ai'
+  text: string
+}
+
+interface ChatThread {
+  id: string
+  promptId: string | null
+  title: string
+  messages: Message[]
+  updatedAt: number
+}
+
+const GREETING = 'Hi — I can plan your tasks, projects and timetable. What are we working on?'
+const STORAGE_KEY = 'syfu.chat.threads.v1'
+const ACTIVE_KEY = 'syfu.chat.active.v1'
+const TITLE_LIMIT = 64
+
+let nextId = 0
+let persistTimer: ReturnType<typeof setTimeout> | undefined
+
+function uid(): string {
+  try {
+    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  } catch {
+    /* fall through */
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function makeThread(): ChatThread {
+  return {
+    id: uid(),
+    promptId: null,
+    title: 'New chat',
+    messages: [{ id: nextId++, from: 'ai', text: GREETING }],
+    updatedAt: Date.now(),
+  }
+}
+
+function isMessage(value: unknown): value is Message {
+  if (!value || typeof value !== 'object') return false
+  const message = value as Record<string, unknown>
+  return (
+    typeof message.text === 'string' &&
+    (message.from === 'me' || message.from === 'ai')
+  )
+}
+
+function isThread(value: unknown): value is ChatThread {
+  if (!value || typeof value !== 'object') return false
+  const thread = value as Record<string, unknown>
+  return (
+    typeof thread.id === 'string' &&
+    Array.isArray(thread.messages) &&
+    thread.messages.every(isMessage)
+  )
+}
+
+function loadSaved(): { threads: ChatThread[]; activeId: string | null } {
+  if (typeof localStorage === 'undefined') return { threads: [], activeId: null }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    const threads = Array.isArray(parsed) ? parsed.filter(isThread) : []
+
+    for (const thread of threads) {
+      if (!thread.id.trim()) thread.id = uid()
+      if (typeof thread.promptId !== 'string') thread.promptId = null
+      if (!thread.title || !thread.title.trim()) thread.title = 'Saved chat'
+      if (!Number.isFinite(thread.updatedAt)) thread.updatedAt = Date.now()
+      if (!thread.messages.length) {
+        thread.messages = [{ id: nextId++, from: 'ai', text: GREETING }]
+      }
+    }
+
+    const storedActive = localStorage.getItem(ACTIVE_KEY)
+    const activeId =
+      threads.find((thread) => thread.id === storedActive)?.id ??
+      threads[0]?.id ??
+      null
+
+    return { threads, activeId }
+  } catch {
+    return { threads: [], activeId: null }
+  }
+}
+
+const saved = loadSaved()
+const threads = ref<ChatThread[]>(saved.threads)
+const activeId = ref<string | null>(saved.activeId)
+
+if (!threads.value.length) {
+  const thread = makeThread()
+  threads.value.push(thread)
+  activeId.value = thread.id
+}
+
+nextId =
+  Math.max(
+    0,
+    ...threads.value.flatMap((thread) => thread.messages.map((message) => message.id)),
+  ) + 1
+
+const activeThread = computed(
+  () => threads.value.find((thread) => thread.id === activeId.value) ?? null,
+)
+const messages = computed(() => activeThread.value?.messages ?? [])
+const promptId = computed(() => activeThread.value?.promptId ?? null)
+const sortedThreads = computed(() =>
+  [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt),
+)
+
+const draft = ref('')
+const sending = ref(false)
+const status = ref('')
+const error = ref('')
+const menuOpen = ref(false)
+const previewing = ref(false)
+const scroller = ref<HTMLElement | null>(null)
+const inputEl = ref<HTMLTextAreaElement | null>(null)
+
+const MIN_COMPOSER_H = 104
+const MAX_COMPOSER_H = 240
+
+function autosize() {
+  const el = inputEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  const next = Math.min(Math.max(el.scrollHeight, MIN_COMPOSER_H), MAX_COMPOSER_H)
+  el.style.height = `${next}px`
+}
+
+function replaceSelection(before: string, after = before, placeholder = 'text') {
+  const el = inputEl.value
+  const value = draft.value
+
+  if (!el) {
+    draft.value = `${value}${before}${placeholder}${after}`
+    return
+  }
+
+  const start = el.selectionStart ?? value.length
+  const end = el.selectionEnd ?? start
+  const selected = value.slice(start, end) || placeholder
+
+  draft.value = `${value.slice(0, start)}${before}${selected}${after}${value.slice(end)}`
+
+  nextTick(() => {
+    el.focus()
+    el.setSelectionRange(start + before.length, start + before.length + selected.length)
+    autosize()
+  })
+}
+
+function prefixLines(prefix: string, placeholder = 'item') {
+  const el = inputEl.value
+  const value = draft.value
+
+  if (!el) {
+    draft.value = `${value}${prefix}${placeholder}`
+    return
+  }
+
+  const start = el.selectionStart ?? value.length
+  const end = el.selectionEnd ?? start
+  const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+  let lineEnd = value.indexOf('\n', end)
+  if (lineEnd === -1) lineEnd = value.length
+
+  const block = value.slice(lineStart, lineEnd) || placeholder
+  const updated = block
+    .split('\n')
+    .map((line) => (line.trim() ? `${prefix}${line}` : line))
+    .join('\n')
+
+  draft.value = `${value.slice(0, lineStart)}${updated}${value.slice(lineEnd)}`
+
+  nextTick(() => {
+    el.focus()
+    el.setSelectionRange(lineStart + prefix.length, lineStart + updated.length)
+    autosize()
+  })
+}
+
+const mdActions = [
+  { label: 'B', title: 'Bold', class: 'font-bold', run: () => replaceSelection('**', '**', 'bold text') },
+  { label: 'I', title: 'Italic', class: 'italic', run: () => replaceSelection('_', '_', 'italic text') },
+  { label: '</>', title: 'Inline code', class: 'font-mono', run: () => replaceSelection('`', '`', 'code') },
+  { label: 'H2', title: 'Heading', class: 'font-bold', run: () => prefixLines('## ', 'Heading') },
+  { label: '•', title: 'Bullet list', class: '', run: () => prefixLines('- ', 'item') },
+  { label: '1.', title: 'Numbered list', class: '', run: () => prefixLines('1. ', 'item') },
+  { label: '❝', title: 'Quote', class: '', run: () => prefixLines('> ', 'quote') },
+  {
+    label: 'Link',
+    title: 'Link',
+    class: '',
+    run: () => replaceSelection('[', '](https://)', 'link text'),
+  },
+]
+
+function togglePreview() {
+  previewing.value = !previewing.value
+  if (!previewing.value) {
+    nextTick(() => {
+      focusInput()
+      autosize()
+    })
+  }
+}
+
+function onComposerKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter') return
+  if (event.isComposing || event.keyCode === 229) return
+
+  // Shift+Enter keeps the native newline behaviour.
+  if (event.shiftKey) return
+
+  event.preventDefault()
+  void send()
+}
+
+function scrollToBottom() {
+  const el = scroller.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+
+function focusInput() {
+  inputEl.value?.focus()
+}
+
+function persistNow() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.value))
+    if (activeId.value) localStorage.setItem(ACTIVE_KEY, activeId.value)
+  } catch {
+    /* storage unavailable or full */
+  }
+}
+
+function schedulePersist() {
+  if (persistTimer) clearTimeout(persistTimer)
+  persistTimer = setTimeout(persistNow, 350)
+}
+
+watch(threads, schedulePersist, { deep: true })
+watch(activeId, schedulePersist)
+watch(draft, () => nextTick(autosize))
+
+onBeforeUnmount(() => {
+  if (persistTimer) clearTimeout(persistTimer)
+  persistNow()
+})
+
+function newThread() {
+  if (sending.value) return
+
+  const thread = makeThread()
+  threads.value.unshift(thread)
+  activeId.value = thread.id
+  menuOpen.value = false
+  draft.value = ''
+  previewing.value = false
+  status.value = ''
+  error.value = ''
+
+  persistNow()
+  nextTick(() => {
+    scrollToBottom()
+    focusInput()
+    autosize()
+  })
+}
+
+function selectThread(id: string) {
+  if (sending.value || id === activeId.value) {
+    menuOpen.value = false
+    return
+  }
+
+  activeId.value = id
+  menuOpen.value = false
+  draft.value = ''
+  previewing.value = false
+  status.value = ''
+  error.value = ''
+
+  persistNow()
+  nextTick(() => {
+    scrollToBottom()
+    focusInput()
+    autosize()
+  })
+}
+
+function removeThread(id: string) {
+  if (sending.value) return
+
+  threads.value = threads.value.filter((thread) => thread.id !== id)
+
+  if (activeId.value === id) {
+    const next = sortedThreads.value[0]
+    if (next) {
+      activeId.value = next.id
+    } else {
+      const thread = makeThread()
+      threads.value.push(thread)
+      activeId.value = thread.id
+    }
+  }
+
+  persistNow()
+  nextTick(() => {
+    scrollToBottom()
+    focusInput()
+    autosize()
+  })
+}
+
+function preview(thread: ChatThread): string {
+  const last = thread.messages[thread.messages.length - 1]
+  if (!last?.text.trim()) return 'No messages yet'
+  return last.text.replace(/\s+/g, ' ').trim().slice(0, 90)
+}
+
+function when(timestamp: number): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+async function send() {
+  const text = draft.value.trim()
+  const thread = activeThread.value
+  if (!text || sending.value || !thread) return
+
+  if (thread.title === 'New chat') {
+    thread.title = text.replace(/\s+/g, ' ').slice(0, TITLE_LIMIT)
+  }
+  thread.updatedAt = Date.now()
+
+  draft.value = ''
+  error.value = ''
+  status.value = 'Thinking'
+  sending.value = true
+  menuOpen.value = false
+
+  thread.messages.push({ id: nextId++, from: 'me', text })
+  thread.messages.push({ id: nextId++, from: 'ai', text: '' })
+  const reply = thread.messages[thread.messages.length - 1]
+
+  await nextTick()
+  scrollToBottom()
+
+  let streamError = ''
+
+  try {
+    await streamChat(text, thread.promptId, {
+      onMeta: (pid) => {
+        thread.promptId = pid
+      },
+      onStatus: (toolName) => {
+        status.value = `Using ${toolName}`
+      },
+      onToken: (chunk) => {
+        status.value = ''
+        reply.text += chunk
+        scrollToBottom()
+      },
+      onDone: (pid) => {
+        thread.promptId = pid
+      },
+      onError: (detail) => {
+        streamError = detail
+      },
+    })
+
+    if (streamError) throw new Error(streamError)
+    if (!reply.text.trim()) reply.text = 'Done.'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+    if (!reply.text.trim()) {
+      thread.messages = thread.messages.filter((message) => message !== reply)
+    }
+  } finally {
+    thread.updatedAt = Date.now()
+    sending.value = false
+    status.value = ''
+    await nextTick()
+    scrollToBottom()
+    focusInput()
+    autosize()
+    persistNow()
+  }
+}
+
+onMounted(() => {
+  nextTick(() => {
+    scrollToBottom()
+    focusInput()
+    autosize()
+  })
+})
 </script>

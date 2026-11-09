@@ -27,6 +27,32 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
+/* Slightly larger root scale so rem-based type (and spacing) grows app-wide. */
+html {
+    font-size: 17px;
+}
+
+/* The dashboard uses fixed-pixel micro labels; bump those for legibility too. */
+.text-\[8px\],
+.text-\[9px\] {
+    font-size: 11px;
+}
+.text-\[10px\] {
+    font-size: 12px;
+}
+.text-\[11px\] {
+    font-size: 13px;
+}
+.text-\[12px\] {
+    font-size: 14px;
+}
+.text-\[13px\] {
+    font-size: 15px;
+}
+.text-\[20px\] {
+    font-size: 24px;
+}
+
 /* Thin, neutral scrollbars that match the B&W aesthetic */
 * {
     scrollbar-width: thin;
