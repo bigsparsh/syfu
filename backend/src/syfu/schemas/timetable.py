@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, time
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class TimeTableItem(BaseModel):
@@ -15,6 +15,11 @@ class TimeTableItem(BaseModel):
     )
     dayEndTime: datetime = Field(
         description="End datetime (ISO 8601) of the working day."
+    )
+    slots: list["TimeSlotItem"] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("slots", "time_table_slots"),
+        description="Time slots that belong to this timetable day.",
     )
 
 
@@ -58,6 +63,14 @@ class TimeSlotItem(BaseModel):
     description: str | None = Field(
         default=None, description="Detailed description of the time slot."
     )
+    table_id: uuid.UUID | None = Field(
+        default=None,
+        description="UUID of the timetable day this slot belongs to (optional).",
+    )
+    task_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        description="UUIDs of the tasks associated with this time slot (optional).",
+    )
 
 
 class TimeSlotSchema(BaseModel):
@@ -86,3 +99,17 @@ class UpdateTimeSlotSchema(BaseModel):
     description: str | None = Field(
         default=None, description="Detailed description of the time slot."
     )
+    table_id: uuid.UUID | None = Field(
+        default=None,
+        description="UUID of the timetable day this slot belongs to (optional).",
+    )
+    task_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        description=(
+            "UUIDs of the tasks associated with this time slot. "
+            "Send an empty list to remove all associations."
+        ),
+    )
+
+
+TimeTableItem.model_rebuild()

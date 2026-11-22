@@ -1,8 +1,9 @@
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from syfu.models.project import SDLCModel
+from syfu.schemas.point import PointItem
 
 
 class ProjectItem(BaseModel):
@@ -26,6 +27,11 @@ class ProjectItem(BaseModel):
     aiTickets: bool = Field(
         default=True,
         description="Whether the project should automatically generate AI tickets.",
+    )
+    points: list[PointItem] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("points", "project_points"),
+        description="Key points / milestones of the project.",
     )
 
 

@@ -23,6 +23,15 @@ from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
 from syfu.prompts.system_prompts import main_prompt
+from syfu.tools.agenda import (
+    create_agendas,
+    delete_agendas,
+    get_agenda_by_id,
+    get_agendas,
+    get_agendas_by_title,
+    update_agendas,
+)
+from syfu.tools.points import POINT_TOOLS
 from syfu.tools.projects import (
     create_projects,
     delete_projects,
@@ -47,6 +56,7 @@ from syfu.tools.timetable import (
     delete_timetables,
     get_time_slot_by_id,
     get_time_slots,
+    get_time_slots_by_timetable,
     get_time_slots_by_title,
     get_timetable_by_id,
     get_timetables,
@@ -97,6 +107,16 @@ TOOLS = [
     get_time_slots_by_title,
     delete_time_slots,
     update_time_slots,
+    get_time_slots_by_timetable,
+    # Agendas
+    create_agendas,
+    get_agendas,
+    get_agenda_by_id,
+    get_agendas_by_title,
+    delete_agendas,
+    update_agendas,
+    # Points (sub-items of tasks / projects / agendas)
+    *POINT_TOOLS,
     # Research
     web_search,
     deep_search,
@@ -217,6 +237,24 @@ async def tool_node(state: dict):
                     name=tool_call["name"],
                 )
                 print("[tool_node][create_time_slot][found]", msg)
+                res.append(msg)
+                continue
+
+        if tool_call["name"] == "create_agendas":
+            agenda = await _execute_tool(
+                get_agendas_by_title,
+                {
+                    "title": [x["title"] for x in tool_call["args"]["agendas"]],
+                    "prompt_id": prompt_id,
+                },
+            )
+            if agenda and agenda != "[]":
+                msg = ToolMessage(
+                    content=f"{agenda}",
+                    tool_call_id=tool_call["id"],
+                    name=tool_call["name"],
+                )
+                print("[tool_node][create_agenda][found]", msg)
                 res.append(msg)
                 continue
 

@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+from syfu.schemas.point import PointItem
 
 
 class TaskPriority(StrEnum):
@@ -35,6 +37,15 @@ class TaskItem(BaseModel):
         default=False,
         description="Defaults to False and is the indicator of task completion.",
     )
+    project_id: uuid.UUID | None = Field(
+        default=None,
+        description="UUID of the project this task is associated with (optional).",
+    )
+    points: list[PointItem] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("points", "task_points"),
+        description="Sub-points / checklist items of the task.",
+    )
 
 
 class TaskSchema(BaseModel):
@@ -47,7 +58,7 @@ class UpdateTaskSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID = Field(default=None, description="Unique identifier for the task.")
-    title: str | None = Field(description="Title of the task.")
+    title: str | None = Field(default=None, description="Title of the task.")
     description: str | None = Field(
         default=None, description="Detailed description of the task."
     )
@@ -64,4 +75,11 @@ class UpdateTaskSchema(BaseModel):
     completed: bool | None = Field(
         default=None,
         description="Defaults to False and is the indicator of task completion.",
+    )
+    project_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "UUID of the project this task is associated with. "
+            "Send null to remove the association."
+        ),
     )

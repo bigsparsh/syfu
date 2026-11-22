@@ -6,6 +6,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from syfu.core.db import db
+from syfu.models.task import Task
 from syfu.models.timetable import TimeSlot, TimeTable
 from syfu.schemas.timetable import (
     TimeSlotItem,
@@ -15,6 +16,19 @@ from syfu.schemas.timetable import (
 )
 
 from syfu.utils.file_handling import create_tool_log
+
+
+def _resolve_tasks(session: Session, task_ids: list[uuid.UUID]) -> list[Task]:
+    """Load the tasks associated with a slot, raising when an ID is unknown."""
+    if not task_ids:
+        return []
+    wanted = set(task_ids)
+    tasks = list(session.scalars(select(Task).where(Task.id.in_(wanted))).all())
+    found = {task.id for task in tasks}
+    missing = sorted(str(task_id) for task_id in wanted if task_id not in found)
+    if missing:
+        raise ValueError(f"Tasks not found: {', '.join(missing)}")
+    return tasks
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +102,7 @@ def create_timetables(timetables: list[TimeTableItem], prompt_id: str) -> str:
                 id (optional[uuid.UUID], optional): unique identifier for the timetable entry. defaults to none.
                 dayStartTime (datetime): start datetime (ISO 8601) of the working day.
                 dayEndTime (datetime): end datetime (ISO 8601) of the working day.
+                slots (optional[list], optional): time slots of this day: [{timeFrom, timeTo, title, description, task_ids}]. defaults to [].
             },
             ...
         ]
@@ -99,7 +114,23 @@ def create_timetables(timetables: list[TimeTableItem], prompt_id: str) -> str:
     print("[tool-invoke][create_timetables]")
     input_log = json.dumps([t.model_dump(mode="json") for t in timetables])
     with Session(db) as session:
-        timetables = [TimeTable(**d.model_dump()) for d in timetables]
+        try:
+            rows = []
+            for d in timetables:
+                slots = []
+                for s in d.slots:
+                    slot = TimeSlot(**s.model_dump(exclude={"table_id", "task_ids"}))
+                    slot.tasks = _resolve_tasks(session, s.task_ids)
+                    slots.append(slot)
+                rows.append(
+                    TimeTable(
+                        **d.model_dump(exclude={"slots"}),
+                        time_table_slots=slots,
+                    )
+                )
+        except ValueError as err:
+            return f"Error: {err}"
+        timetables = rows
         session.add_all(timetables)
         session.commit()
         for timetable in timetables:
@@ -203,6 +234,29 @@ def get_time_slots(prompt_id: str) -> str:
 
 
 @tool()
+def get_time_slots_by_timetable(table_id: str, prompt_id: str) -> str:
+    """This function is used to get all the time slots that belong to a timetable day.
+    Agrs:
+        table_id (str): UUID as string of the timetable day.
+
+    Returns:
+        list[dict]: A list of the time slots of that timetable day.
+    """
+    print("[tool-invoke][get_time_slots_by_timetable]")
+    try:
+        uid = uuid.UUID(table_id.strip())
+    except Exception as err:
+        return f"Error parsing timetable ID: {err}"
+    with Session(db) as session:
+        slots = session.scalars(select(TimeSlot).where(TimeSlot.table_id == uid)).all()
+        res = json.dumps(
+            [TimeSlotItem.model_validate(x).model_dump(mode="json") for x in slots]
+        )
+        create_tool_log("get_time_slots_by_timetable", table_id, res, prompt_id)
+        return res
+
+
+@tool()
 def get_time_slots_by_title(title: list[str], prompt_id: str) -> str:
     """This function is used to get all the time slots matching a certain title.
     Agrs:
@@ -272,6 +326,8 @@ def create_time_slots(timeSlots: list[TimeSlotItem], prompt_id: str) -> str:
                 timeTo (time): end time (HH:MM:SS) of the time slot.
                 title (str): title of the time slot.
                 description (optional[str], optional): detailed description of the time slot. defaults to none.
+                table_id (optional[uuid.UUID], optional): id of the timetable day this slot belongs to. defaults to none.
+                task_ids (optional[list[uuid.UUID]], optional): ids of the tasks associated with this slot. defaults to [].
             },
             ...
         ]
@@ -283,7 +339,14 @@ def create_time_slots(timeSlots: list[TimeSlotItem], prompt_id: str) -> str:
     print("[tool-invoke][create_time_slots]")
     input_log = json.dumps([s.model_dump(mode="json") for s in timeSlots])
     with Session(db) as session:
-        slots = [TimeSlot(**d.model_dump()) for d in timeSlots]
+        try:
+            slots = []
+            for d in timeSlots:
+                slot = TimeSlot(**d.model_dump(exclude={"task_ids"}))
+                slot.tasks = _resolve_tasks(session, d.task_ids)
+                slots.append(slot)
+        except ValueError as err:
+            return f"Error: {err}"
         session.add_all(slots)
         session.commit()
         for slot in slots:
@@ -332,6 +395,8 @@ def update_time_slots(timeSlots: list[UpdateTimeSlotSchema], prompt_id: str) -> 
                 timeTo (time | None): end time (HH:MM:SS) of the time slot. defaults to none.
                 title (str | None): title of the time slot. defaults to none.
                 description (str | None): detailed description of the time slot. defaults to none.
+                table_id (uuid.UUID | None): id of the timetable day this slot belongs to. defaults to none.
+                task_ids (list[uuid.UUID] | None): ids of associated tasks; an empty list clears them. defaults to none (unchanged).
             },
             ...
         ]
@@ -342,15 +407,31 @@ def update_time_slots(timeSlots: list[UpdateTimeSlotSchema], prompt_id: str) -> 
     print("[tool-invoke][update_time_slots]")
     print(timeSlots)
     try:
-        slots = [s.model_dump(exclude_unset=True) for s in timeSlots]
-        slots = [{k: v for k, v in s.items() if v is not None} for s in slots]
+        updates = [s.model_dump(exclude_unset=True) for s in timeSlots]
     except Exception as err:
-        print(f"Error occured while updating time slots: {err}")
+        return f"Error occured while updating time slots: {err}"
 
     with Session(db) as session:
-        session.bulk_update_mappings(TimeSlot, slots)
+        updated_ids = []
+        for data in updates:
+            task_ids = data.pop("task_ids", None)
+            slot = session.get(TimeSlot, data.get("id"))
+            if slot is None:
+                return f"Error: time slot with id {data.get('id')} not found"
+            for key, value in data.items():
+                if key == "id" or value is None:
+                    continue
+                setattr(slot, key, value)
+            if task_ids is not None:
+                try:
+                    slot.tasks = _resolve_tasks(session, task_ids)
+                except ValueError as err:
+                    return f"Error: {err}"
+            updated_ids.append(str(slot.id))
         session.commit()
 
-    res = f"Successfully updated all the entries of the IDs {[x['id'] for x in slots]}"
-    create_tool_log("update_time_slots", json.dumps(slots, default=str), res, prompt_id)
+    res = f"Successfully updated all the entries of the IDs {updated_ids}"
+    create_tool_log(
+        "update_time_slots", json.dumps(updates, default=str), res, prompt_id
+    )
     return res

@@ -6,7 +6,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from syfu.core.db import db
-from syfu.models.project import Project
+from syfu.models.project import Project, ProjectPoint
 from syfu.schemas.project import ProjectItem, UpdateProjectSchema
 
 from syfu.utils.file_handling import create_tool_log
@@ -110,6 +110,7 @@ def create_projects(projects: list[ProjectItem], prompt_id: str) -> str:
                 description (optional[str], optional): detailed description of the project. defaults to none.
                 sdlcModel (sdlcmodel): SDLC model followed by the project (classic-waterfall, interactive-waterfall, spiral).
                 aiTickets (bool): whether the project should automatically generate AI tickets. defaults to true.
+                points (optional[list], optional): key points of the project: [{title (str), description (str)}]. defaults to [].
             },
             ...
         ]
@@ -121,7 +122,15 @@ def create_projects(projects: list[ProjectItem], prompt_id: str) -> str:
     print("[tool-invoke][create_projects]")
     input_log = json.dumps([p.model_dump(mode="json") for p in projects])
     with Session(db) as session:
-        projects = [Project(**d.model_dump()) for d in projects]
+        projects = [
+            Project(
+                **d.model_dump(exclude={"points"}),
+                project_points=[
+                    ProjectPoint(**p.model_dump(exclude_none=True)) for p in d.points
+                ],
+            )
+            for d in projects
+        ]
         session.add_all(projects)
         session.commit()
         for project in projects:

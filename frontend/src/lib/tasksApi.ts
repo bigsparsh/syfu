@@ -3,6 +3,10 @@
 // Mirror of the FastAPI router in backend/src/syfu/api/routers/tasks.py.
 // ---------------------------------------------------------------------------
 
+import { pointsClient, type Point, type PointDraft } from './pointsApi'
+
+export type { Point, PointDraft, PointUpdate } from './pointsApi'
+
 export type Priority = 'important' | 'do_it' | 'chill'
 
 export interface Task {
@@ -13,6 +17,9 @@ export interface Task {
   deadline: string | null
   priority: Priority
   completed: boolean
+  /** Project this task is associated with (null when unassigned). */
+  project_id: string | null
+  points: Point[]
 }
 
 export interface TaskDraft {
@@ -22,6 +29,8 @@ export interface TaskDraft {
   deadline?: string | null
   priority?: Priority
   completed?: boolean
+  project_id?: string | null
+  points?: PointDraft[]
 }
 
 export interface TaskUpdate {
@@ -32,6 +41,7 @@ export interface TaskUpdate {
   deadline?: string | null
   priority?: Priority
   completed?: boolean
+  project_id?: string | null
 }
 
 const BASE = '/api/tasks'
@@ -105,3 +115,6 @@ export async function deleteTasks(ids: string[]): Promise<{ message: string }> {
     }),
   )
 }
+
+/** /api/tasks/:id/points — list / add / update / delete a task's points. */
+export const taskPoints = pointsClient(BASE)

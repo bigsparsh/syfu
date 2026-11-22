@@ -4,7 +4,14 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from syfu.api.routers._common import add_point_routes
 from syfu.schemas.task import TaskSchema, UpdateTaskSchema
+from syfu.tools.points import (
+    add_task_points,
+    delete_task_points,
+    get_task_points,
+    update_task_points,
+)
 from syfu.tools.tasks import (
     complete_task,
     create_tasks,
@@ -106,3 +113,13 @@ def update_existing_tasks(payload: list[UpdateTaskSchema]):
     return TaskMessage(
         message=_loads(update_tasks.func(payload, prompt_id=_prompt_id()))
     )
+
+
+add_point_routes(
+    tasks_router,
+    "task",
+    get_task_points,
+    add_task_points,
+    update_task_points,
+    delete_task_points,
+)

@@ -7,7 +7,7 @@ from sqlalchemy import Update, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from syfu.core.db import db
-from syfu.models.task import Task
+from syfu.models.task import Task, TaskPoint
 from syfu.schemas.task import TaskItem, TaskPriority, TaskSchema, UpdateTaskSchema
 
 from syfu.utils.file_handling import create_tool_log
@@ -93,6 +93,8 @@ def create_tasks(tasks: list[TaskItem], prompt_id: str) -> str:
                 deadline (optional[datetime], optional): last date and time to finish that task. defaults to none.
                 priority (taskpriority, optional): priority of the task. defaults to taskpriority.chl.
                 completed (bool): defaults to false and is the indicator of task completion.
+                project_id (optional[uuid], optional): uuid of the project this task is associated with. defaults to none.
+                points (optional[list], optional): sub-points of the task: [{title (str), description (str)}]. defaults to [].
             },
             ...
         ]
@@ -104,7 +106,13 @@ def create_tasks(tasks: list[TaskItem], prompt_id: str) -> str:
     print("[tool-invoke][create_tasks]")
     input_log = json.dumps([t.model_dump(mode="json") for t in tasks])
     with Session(db) as session:
-        tasks = [Task(**d.model_dump()) for d in tasks]
+        tasks = [
+            Task(
+                **d.model_dump(exclude={"points"}),
+                task_points=[TaskPoint(**p.model_dump(exclude_none=True)) for p in d.points],
+            )
+            for d in tasks
+        ]
         session.add_all(tasks)
         session.commit()
         for task in tasks:
@@ -180,6 +188,7 @@ def update_tasks(tasks: list[UpdateTaskSchema], prompt_id: str) -> str:
                 deadline (datetime | None): last date and time to finish that task. defaults to none.
                 priority (taskpriority | None): priority of the task. defaults to none.
                 completed (bool | None): defaults to false and is the indicator of task completion. defaults to none.
+                project_id (uuid | None): uuid of the associated project; null removes the association. defaults to none.
             },
             ...
         ]
@@ -191,7 +200,10 @@ def update_tasks(tasks: list[UpdateTaskSchema], prompt_id: str) -> str:
     print(tasks)
     try:
         tasks = [task.model_dump(exclude_unset=True) for task in tasks]
-        tasks = [{k: v for k, v in task.items() if v is not None} for task in tasks]
+        tasks = [
+            {k: v for k, v in task.items() if v is not None or k == "project_id"}
+            for task in tasks
+        ]
     except Exception as err:
         print(f"Error occured while updation of tasks: {err}")
 
