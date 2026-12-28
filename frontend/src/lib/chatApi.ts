@@ -6,7 +6,18 @@
 // back on later messages to continue the same thread.
 // ---------------------------------------------------------------------------
 
+export interface ToolEvent {
+  type: 'tool'
+  id: string
+  name: string
+  phase: 'running' | 'done' | 'failed'
+  input?: string
+  result?: string
+  truncated?: boolean
+}
+
 export interface ChatHandlers {
+  onTool?: (event: ToolEvent) => void
   onMeta?: (promptId: string) => void
   onToken?: (text: string) => void
   onStatus?: (toolName: string) => void
@@ -24,8 +35,11 @@ interface ChatEvent {
 
 const ENDPOINT = '/api/chat/stream'
 
-function dispatch(event: ChatEvent, handlers: ChatHandlers) {
+function dispatch(event: ChatEvent | ToolEvent, handlers: ChatHandlers) {
   switch (event.type) {
+    case 'tool':
+      handlers.onTool?.(event)
+      break
     case 'meta':
       if (event.prompt_id) handlers.onMeta?.(event.prompt_id)
       break

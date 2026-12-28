@@ -1,0 +1,310 @@
+"""Opt-in video discovery. Only the explicitly selected terms leave the workspace."""
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from html import unescape
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import urlopen
+
+from ddgs import DDGS
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import JSON, delete, select, text
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+import syfu.core.db as database
+from syfu.models.base import Base
+from syfu.models.task import Interest, Youtube
+from syfu.models.project import Project
+from syfu.models.agenda import Agenda
+
+router = APIRouter(prefix="/discovery")
+pool = ThreadPoolExecutor(max_workers=3)
+
+
+class Feed(Base):
+    __tablename__ = "video_feed"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    revision: Mapped[int] = mapped_column(default=0)
+    offset: Mapped[int] = mapped_column(default=0)
+    picks: Mapped[list] = mapped_column(JSON, default=list)
+    saved: Mapped[list] = mapped_column(JSON, default=list)
+    hidden: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class Learning(Base):
+    __tablename__ = "video_learning"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    goals: Mapped[list] = mapped_column(JSON)
+    ratings: Mapped[list] = mapped_column(JSON)
+
+
+def learning(session):
+    record = session.get(Learning, 1)
+    if record is None:
+        record = Learning(id=1, goals=[], ratings=[])
+        session.add(record)
+    return record
+
+
+def available_goals(session):
+    return [f"{kind} · {title}" for model, kind in [(Project, "Project"), (Agenda, "Agenda")]
+            for title in session.scalars(select(model.title).distinct().order_by(model.title))]
+
+
+class Settings(BaseModel):
+    enabled: bool
+    interests: list[str] = Field(max_length=12)
+    channels: list[str] = Field(max_length=12)
+    goals: list[str] = Field(default_factory=list, max_length=12)
+
+    @field_validator("interests", "channels")
+    @classmethod
+    def clean(cls, values):
+        unique = {}
+        for value in values:
+            value = " ".join(value.split())
+            if not value:
+                continue
+            if len(value) > 30:
+                raise ValueError("Use up to 30 characters per entry")
+            unique.setdefault(value.casefold(), value)
+        return list(unique.values())
+
+
+def get_feed(session):
+    feed = session.get(Feed, 1)
+    if feed is None:
+        feed = Feed(id=1, enabled=False, revision=0, offset=0, picks=[], saved=[], hidden=[])
+    return feed
+
+
+def snapshot(session, feed):
+    session.flush()
+    profile = session.get(Learning, 1)
+    options = available_goals(session)
+    return dict(
+        options=options, goals=[g for g in profile.goals if g in options] if profile else [],
+        ratedCount=len(profile.ratings) if profile else 0,
+        enabled=feed.enabled, configured=feed.revision > 0,
+        interests=list(session.scalars(select(Interest.interestName).order_by(Interest.interestName))),
+        channels=list(session.scalars(select(Youtube.channelName).order_by(Youtube.channelName))),
+        picks=feed.picks, saved=feed.saved, hiddenCount=len(feed.hidden),
+    )
+
+
+@router.get("")
+def read():
+    with Session(database.db) as session:
+        return snapshot(session, get_feed(session))
+
+
+def writable(session):
+    session.execute(text("BEGIN IMMEDIATE"))
+    feed = get_feed(session)
+    session.add(feed)
+    return feed
+
+
+@router.put("")
+def configure(settings: Settings):
+    if settings.enabled and not (settings.interests or settings.channels or settings.goals):
+        raise HTTPException(422, "Add an interest or channel first.")
+    with Session(database.db) as session, session.begin():
+        feed = writable(session)
+        if not set(settings.goals).issubset(available_goals(session)):
+            raise HTTPException(409, "A goal changed. Reload your settings.")
+        learning(session).goals = list(dict.fromkeys(settings.goals))
+        session.execute(delete(Interest))
+        session.execute(delete(Youtube))
+        session.add_all(Interest(interestName=x) for x in settings.interests)
+        session.add_all(Youtube(channelName=x) for x in settings.channels)
+        feed.enabled = settings.enabled
+        feed.revision += 1
+        feed.picks = []
+        feed.offset = 0
+        return snapshot(session, feed)
+
+
+def video_id(url):
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        return None
+    if parts.hostname == "youtu.be":
+        key = parts.path[1:]
+    elif parts.hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"} and parts.path == "/watch":
+        key = parse_qs(parts.query).get("v", [""])[0]
+    else:
+        return None
+    return key if re.fullmatch(r"[\w-]{11}", key, re.ASCII) else None
+
+
+def youtube_rows(query):
+    url = "https://www.youtube.com/results?" + urlencode({"search_query": query})
+    with urlopen(url, timeout=7) as response:
+        html = response.read(4_000_000).decode("utf-8", "replace")
+    # Public results can change format or return a consent page.
+    payload = html.partition("var ytInitialData = ")[2]
+    if not payload:
+        return []
+    data, _ = json.JSONDecoder().raw_decode(payload)
+    primary = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]
+    rows = []
+    for section in primary["sectionListRenderer"]["contents"]:
+        for item in section.get("itemSectionRenderer", {}).get("contents", []):
+            video = item.get("videoRenderer")
+            if not video:
+                continue
+            rows.append({
+                "content": "https://youtu.be/" + video.get("videoId", ""),
+                "title": "".join(r.get("text", "") for r in video.get("title", {}).get("runs", [])),
+                "uploader": "".join(r.get("text", "") for r in video.get("ownerText", {}).get("runs", [])),
+                "duration": video.get("lengthText", {}).get("simpleText"),
+            })
+    return rows
+
+
+def search(query):
+    try:
+        videos = normalize(DDGS(timeout=6).videos(query, max_results=12), query)
+        if videos:
+            return videos
+    except Exception:
+        pass
+    try:
+        return normalize(youtube_rows(query), query)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def normalize(rows, query):
+    videos = []
+    for row in rows:
+        try:
+            key = video_id(str(row.get("content")))
+            title = unescape(str(row.get("title") or "")).strip()
+            if key and title:
+                videos.append(dict(id=key, title=title[:180], reason=query,
+                                   channel=str(row.get("uploader") or "")[:80],
+                                   duration=str(row.get("duration") or "")[:12]))
+        except (ValueError, AttributeError):
+            continue
+    return videos
+
+
+def rank(videos, channels, ratings, previous):
+    favorites = {c.casefold().lstrip("@") for c in channels}
+
+    def score(video):
+        channel = video["channel"].casefold().lstrip("@")
+        affinity = sum(r["weight"] * (
+            2 * bool(channel and channel == r["channel"]) + (r["reason"] == video["reason"])
+        ) for r in ratings)
+        return (video["id"] in previous, -(3 * (channel in favorites) + max(-6, min(6, affinity))))
+
+    return sorted(videos, key=score)[:6]
+
+
+@router.post("/refresh")
+def refresh():
+    with Session(database.db) as session:
+        feed = get_feed(session)
+        if not feed.enabled:
+            raise HTTPException(403, "Enable video suggestions in Settings first.")
+        state = snapshot(session, feed)
+        revision, offset = feed.revision, feed.offset
+    topics = [g.split(" · ", 1)[1] for g in state["goals"]] + state["interests"]
+    channels = state["channels"]
+    # Rotate across all terms, mixing creator-specific and broad searches.
+    queries = []
+    for i in range(max(len(topics), len(channels))):
+        if i < len(channels):
+            queries.append(" ".join([channels[i], topics[i % len(topics)]] if topics else [channels[i]]))
+        if i < len(topics):
+            queries.append(topics[i])
+    if not queries:
+        raise HTTPException(422, "Add an interest or channel first.")
+    queries = list(dict.fromkeys(queries))
+    batch = (queries * 2)[offset % len(queries):][:min(3, len(queries))]
+    groups = list(pool.map(search, batch))
+    with Session(database.db) as session, session.begin():
+        feed = writable(session)
+        if revision != feed.revision or not feed.enabled:
+            raise HTTPException(409, "Preferences changed. Reload the page.")
+        ratings = learning(session).ratings
+        excluded = set(feed.hidden) | {v["id"] for v in feed.saved} | {r["id"] for r in ratings}
+        previous = {v["id"] for v in feed.picks}
+        candidates = {}
+        for position in range(max(map(len, groups))):
+            for group in groups:
+                if position < len(group) and group[position]["id"] not in excluded:
+                    item = group[position]
+                    candidates.setdefault(item["id"], item)
+        feed.offset += len(batch) if len(queries) > 3 else 1
+        feed.revision += 1
+        if candidates:
+            feed.picks = rank(candidates.values(), channels, ratings, previous)
+        result = snapshot(session, feed)
+        if not candidates:
+            result["notice"] = "No new videos found. Try another search or edit your interests."
+        elif not all(groups):
+            result["notice"] = "Some searches returned no videos."
+        return result
+
+
+@router.post("/watch/{key}")
+def watch(key: str, weight: int):
+    if weight not in (-1, 1):
+        raise HTTPException(422, "Choose useful or less like this.")
+    with Session(database.db) as session, session.begin():
+        feed = writable(session)
+        item = find_video(feed, key)
+        profile = learning(session)
+        profile.ratings = [dict(id=key, weight=weight, reason=item["reason"],
+                                channel=item["channel"].casefold().lstrip("@")), *profile.ratings[:199]]
+        feed.picks = [v for v in feed.picks if v["id"] != key]
+        feed.saved = [v for v in feed.saved if v["id"] != key]
+        feed.revision += 1
+        session.flush()
+        return snapshot(session, feed)
+
+
+def find_video(feed, key):
+    for item in feed.picks + feed.saved:
+        if item["id"] == key and re.fullmatch(r"[A-Za-z0-9_-]{11}", key):
+            return item
+    raise HTTPException(404, "Video unavailable. Refresh your list.")
+
+
+@router.post("/reset/ratings")
+def reset_ratings():
+    with Session(database.db) as session, session.begin():
+        feed = writable(session)
+        learning(session).ratings = []
+        feed.revision += 1
+        session.flush()
+        return snapshot(session, feed)
+
+
+@router.post("/{action}/{key}")
+def feedback(action: str, key: str):
+    with Session(database.db) as session, session.begin():
+        feed = writable(session)
+        if action == "reset" and key == "hidden":
+            feed.hidden = []
+        elif action == "remove":
+            feed.saved = [v for v in feed.saved if v["id"] != key]
+        elif action in {"save", "hide"}:
+            item = next((v for v in feed.picks if v["id"] == key), None)
+            if not item:
+                raise HTTPException(404, "Video unavailable. Reload the page.")
+            feed.picks = [v for v in feed.picks if v["id"] != key]
+            if action == "save":
+                feed.saved = [item, *feed.saved]
+            else:
+                feed.hidden = [key, *feed.hidden[:499]]
+        else:
+            raise HTTPException(404, "Unknown action")
+        feed.revision += 1
+        return snapshot(session, feed)

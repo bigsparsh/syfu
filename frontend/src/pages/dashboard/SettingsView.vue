@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VideoPicks from './VideoPicks.vue'
 import DesktopSettings from './DesktopSettings.vue'
 import { desktop } from '../../lib/desktop'
 import { reactive, ref } from 'vue'
@@ -31,5 +32,6 @@ function save() {
     <button class="act primary justify-self-start">Save settings</button>
     <span role="status">{{ message }}</span>
   </form>
+  <VideoPicks settings />
   <DesktopSettings v-if="desktop" />
 </template>

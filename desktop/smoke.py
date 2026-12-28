@@ -53,6 +53,8 @@ def smoke(app, temp):
             page.get_by_text("Save provider").click()
             expect(page.get_by_text("Configuration saved.")).to_be_visible()
             assert page.request.post(origin+"/api/tasks",data={"tasks":[{"title":"Before"}]}).ok
+            prefs = dict(enabled=True, interests=["Math"], channels=["3Blue1Brown"])
+            assert page.request.put(origin+"/api/discovery", data=prefs).ok
             with page.expect_download() as file:
                 page.get_by_text("Download backup").click()
             file.value.save_as(backup)
@@ -60,6 +62,7 @@ def smoke(app, temp):
                 assert "main.db" in archive.namelist() and "model.txt" in archive.namelist()
                 assert archive.testzip() is None
             assert page.request.post(origin+"/api/tasks",data={"tasks":[{"title":"After"}]}).ok
+            assert page.request.put(origin+"/api/discovery", data=dict(prefs, enabled=False)).ok
             assert page.request.post(origin+"/api/desktop/quit").ok
         subprocess.run([app/PYTHON, "-I", "-B", app/"launch.py", "--home",home,
                         "--port","0","--restore",backup],check=True,cwd=app)
@@ -67,6 +70,8 @@ def smoke(app, temp):
         with service(app, home, port) as url:
             page.goto(url)
             expect(page.get_by_role("button", name="Tasks",exact=True)).to_be_visible()
+            restored = page.request.get(origin+"/api/discovery").json()
+            assert all(restored[k] == v for k, v in prefs.items())
             assert [r["title"] for r in page.request.get(origin+"/api/tasks").json()] == ["Before"]
             assert page.request.get(origin+"/api/provider").json()["model"] == "test-model"
             assert page.request.post(origin+"/api/desktop/quit").ok

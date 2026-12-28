@@ -4,6 +4,7 @@ import socket
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 from pathlib import Path
 
 import platformdirs
@@ -87,6 +88,68 @@ def workflows(page, base):
     click("Save settings")
     page.reload()
     expect(page.get_by_label("Start", exact=True)).to_have_value("08:30")
+    with patch("syfu.api.routers.discovery.DDGS") as provider:
+        provider.return_value.videos.return_value = [
+            {"title": name, "content": "https://www.youtube.com/watch?v=" + key,
+             "duration": "9:52" if name.startswith("Vector") else "1:00:00",
+             "uploader": "3Blue1Brown" if name.startswith("Vector") else "Other"}
+            for name, key in [("Vector basics", "abcdefghijk"), ("Matrix basics", "12345678901")]
+        ]
+        page.get_by_label("Suggest videos on Home").check()
+        page.get_by_label("Interests", exact=True).fill("Math, math")
+        page.get_by_label("YouTube channels").fill("3Blue1Brown")
+        page.get_by_label("Project · Beta").check()
+        page.get_by_label("Agenda · Publish").check()
+        click("Save video preferences")
+        expect(page.get_by_text("Video preferences saved.")).to_be_visible()
+        click("Home")
+        expect(page.get_by_text("Math · 3Blue1Brown")).to_be_visible()
+        provider.assert_not_called()
+        click("Find videos")
+        page.get_by_label("Video length").select_option(label="Up to 10 min")
+        expect(page.get_by_role("article")).to_have_count(1)
+        page.get_by_label("Video length").select_option(label="Any length")
+        page.get_by_label("My channels only").check()
+        expect(page.get_by_role("article")).to_have_count(1)
+        page.get_by_label("My channels only").uncheck()
+        expect(page.get_by_role("article")).to_have_count(2)
+        page.get_by_role("article").filter(has_text="Vector basics").get_by_text("Save video").click()
+        expect(page.get_by_text("Watch later (1)")).to_be_visible()
+        click("Hide")
+        expect(page.get_by_text("Matrix basics", exact=False)).to_have_count(0)
+        page.reload()
+        click("Watch later (1)")
+        page.get_by_text("Summary, schedule & feedback").click()
+        with patch("syfu.provider.read_key", return_value="test"), patch(
+            "syfu.api.routers.videos.genai.Client"
+        ) as mock:
+            mock.return_value.__enter__.return_value.models.generate_content.return_value.text = "Vector recap"
+            click("Summarize video")
+            expect(page.get_by_text("Vector recap")).to_be_visible()
+        click("Find free time")
+        expect(page.get_by_text("Add to timetable")).to_be_visible()
+        click("Cancel")
+        expect(page.get_by_role("link", name="Vector basics")).to_have_attribute(
+            "href", "https://www.youtube.com/watch?v=abcdefghijk")
+        click("Remove")
+        expect(page.get_by_text("Watch later (0)")).to_be_visible()
+        click("For you")
+        click("Find videos")
+        page.get_by_text("Summary, schedule & feedback").click()
+        click("Useful")
+        expect(page.get_by_text("Feedback saved.", exact=False)).to_be_visible()
+        click("Settings")
+        click("Reset viewing feedback (1)")
+        expect(page.get_by_text("Reset viewing feedback", exact=False)).to_have_count(0)
+        click("Reset hidden videos (1)")
+        expect(page.get_by_text("Reset hidden videos", exact=False)).to_have_count(0)
+        page.get_by_label("Suggest videos on Home").uncheck()
+        click("Save video preferences")
+        expect(page.get_by_text("Video preferences saved.")).to_be_visible()
+        click("Home")
+        expect(page.get_by_text("Workspace overview")).to_be_visible()
+        expect(page.get_by_text("Set up suggestions")).to_have_count(0)
+        expect(page.get_by_text("Find videos")).to_have_count(0)
     click("Timetable")
     click("New day")
     expect(dialog.get_by_label("Start")).to_have_value("08:30")
@@ -130,10 +193,20 @@ def workflows(page, base):
     assert requests
     response = page.request.post(base + "/api/tasks", data={"tasks": [{"title": "From chat"}]})
     assert response.ok
-    requests[0].fulfill(content_type="application/x-ndjson", body='{"type":"done","prompt_id":"test"}\n')
+    requests[0].fulfill(content_type="application/x-ndjson", body="\n".join([
+        '{"type":"tool","id":"call1","name":"create_tasks","phase":"running","input":"Sample input"}',
+        '{"type":"tool","id":"call1","name":"create_tasks","phase":"done","result":"Task saved"}',
+        '{"type":"token","text":"Your task is ready"}',
+        '{"type":"done","prompt_id":"test"}'
+    ]))
+    expect(page.get_by_label("Unread chat reply")).to_be_visible()
     expect(page.get_by_text("From chat", exact=True)).to_be_visible()
     page.go_back()
     expect(page.locator("textarea")).to_be_visible()
+    expect(page.get_by_text("Your task is ready")).to_be_visible()
+    expect(page.get_by_label("Unread chat reply")).to_have_count(0)
+    expect(page.get_by_text("Task saved",exact=True)).to_be_visible()
+    expect(page.get_by_text("Sample input",exact=True)).to_be_visible()
     page.go_forward()
     expect(page.get_by_text("From chat", exact=True)).to_be_visible()
     click("Memory")

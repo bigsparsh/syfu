@@ -23,6 +23,7 @@ from langchain_google_genai.chat_models import GoogleRateLimitError
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.message import add_messages
+from langgraph.config import get_stream_writer
 from langchain_core.messages import RemoveMessage
 from syfu import memory
 from langgraph.graph import END, START, StateGraph
@@ -224,15 +225,27 @@ async def create_unique(tool, args):
 
 
 async def tool_node(state: dict):
+    write = get_stream_writer()
     messages = []
     for request in state["messages"][-1].tool_calls:
-        tool = TOOLS_BY_NAME[request["name"]]
+        name = request["name"]
         args = {**request["args"], "prompt_id": state["prompt_id"]}
-        if tool.name in CREATE_RULES:
-            result = await create_unique(tool, args)
-        else:
-            result = await tool.ainvoke(args)
-        messages.append(ToolMessage(content=result, tool_call_id=request["id"], name=tool.name))
+        call = {"type": "tool", "name": name, "id": request["id"]}
+        inputs = {k: v for k, v in args.items() if k != "prompt_id"}
+        write({**call, "phase": "running", "input": json.dumps(inputs, default=str, ensure_ascii=False)[:8000]})
+        try:
+            tool = TOOLS_BY_NAME[name]
+            if name in CREATE_RULES:
+                result = await create_unique(tool, args)
+            else:
+                result = await tool.ainvoke(args)
+        except Exception:
+            write({**call, "phase": "failed", "result": "Tool execution failed."})
+            raise
+        output = result if isinstance(result, str) else json.dumps(result, default=str, ensure_ascii=False)
+        write({**call, "phase": "failed" if output.startswith("Error") else "done",
+               "result": output[:32000], "truncated": len(output) > 32000})
+        messages.append(ToolMessage(content=result, tool_call_id=request["id"], name=name))
     return {"messages": messages}
 
 
@@ -323,7 +336,7 @@ async def stream_agent(message: str, prompt_id: str) -> AsyncIterator[dict]:
         async for mode, chunk in graph.astream(
             _input(message, prompt_id),
             config=_config(prompt_id),
-            stream_mode=["messages", "updates"],
+            stream_mode=["messages", "custom"],
         ):
             if mode == "messages":
                 msg, _metadata = chunk
@@ -331,13 +344,9 @@ async def stream_agent(message: str, prompt_id: str) -> AsyncIterator[dict]:
                     text = _text(msg.content)
                     if text:
                         yield {"type": "token", "text": text}
-            elif mode == "updates":
-                for node, update in (chunk or {}).items():
-                    if node != "tool_node":
-                        continue
-                    for tool_message in (update or {}).get("messages", []):
-                        name = getattr(tool_message, "name", None)
-                        if name:
-                            yield {"type": "status", "message": name}
+            elif mode == "custom" and isinstance(chunk, dict) and chunk.get("type") == "tool":
+                yield chunk
+                if chunk["phase"] == "done":
+                    yield {"type": "status", "message": chunk["name"]}
 
     yield {"type": "done", "prompt_id": prompt_id}

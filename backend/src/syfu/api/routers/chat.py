@@ -49,7 +49,7 @@ async def chat_stream(payload: ChatRequest):
     """Send a message and receive the reply as a stream of NDJSON events.
 
     Each line is a JSON object with a ``type`` of ``meta``, ``token``,
-    ``status``, ``done`` or ``error``.
+    ``tool``, ``status``, ``done`` or ``error``.
     """
     prompt_id = _resolve_prompt_id(payload.prompt_id)
 

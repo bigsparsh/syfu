@@ -36,6 +36,85 @@ def setUpModule():
 
 
 class PhaseOne(unittest.TestCase):
+    def test_video_fallback(self):
+        from syfu.api.routers import discovery
+        video = {
+            "videoId": "abcdefghijk",
+            "title": {"runs": [{"text": "Vectors"}]},
+            "ownerText": {"runs": [{"text": "Math"}]},
+            "lengthText": {"simpleText": "9:52"},
+        }
+        section = {"itemSectionRenderer": {"contents": [{"videoRenderer": video}]}}
+        primary = {"sectionListRenderer": {"contents": [section]}}
+        payload = {"contents": {"twoColumnSearchResultsRenderer": {"primaryContents": primary}}}
+        with patch.object(discovery, "DDGS", side_effect=TimeoutError), patch.object(
+            discovery, "urlopen"
+        ) as fetch:
+            body = fetch.return_value.__enter__.return_value.read
+            body.return_value = ("var ytInitialData = " + json.dumps(payload) + ";").encode()
+            self.assertEqual(discovery.search("math & art"), [
+                dict(id="abcdefghijk", title="Vectors", channel="Math", duration="9:52", reason="math & art")
+            ])
+            self.assertIn("math+%26+art", fetch.call_args.args[0])
+            body.return_value = b"Consent required"
+            self.assertEqual(discovery.search("math"), [])
+
+    def test_video_discovery(self):
+        path = "/api/discovery"
+        prefs = dict(enabled=True, interests=[" Art ", "art"], channels=["Studio"])
+        with patch("syfu.api.routers.discovery.DDGS") as provider:
+            self.assertFalse(client.get(path).json()["enabled"])
+            self.assertEqual(client.post(path + "/refresh").status_code, 403)
+            self.assertEqual(client.put(path, json=dict(prefs, interests=["a"*31])).status_code, 422)
+            self.assertEqual(client.put(path, json=prefs).json()["interests"], ["Art"])
+            provider.assert_not_called()
+            videos = provider.return_value.videos
+            videos.return_value = [
+                {"content": "https://youtube.com.invalid/watch?v=12345678901", "title": "Bad"},
+                {"content": "https://youtu.be/abcdefghijk", "title": "A &amp; B"},
+                {"content": "https://www.youtube.com/watch?v=abcdefghijk", "title": "Duplicate"},
+            ]
+            picks = client.post(path + "/refresh").json()["picks"]
+            self.assertEqual([v["title"] for v in picks], ["A & B"])
+            with patch("syfu.provider.read_key", return_value=None), patch.dict("os.environ", {
+                "GOOGLE_API_KEY": "", "GEMINI_API_KEY": ""
+            }):
+                self.assertEqual(client.post("/api/videos/abcdefghijk/summary").status_code, 503)
+            self.assertEqual(client.post("/api/videos/12345678901/summary").status_code, 404)
+            self.assertEqual({c.args[0] for c in videos.call_args_list}, {"Studio Art", "Art"})
+            videos.side_effect = TimeoutError
+            with patch("syfu.api.routers.discovery.youtube_rows", side_effect=TimeoutError):
+                result = client.post(path + "/refresh").json()
+            self.assertEqual(result["picks"], picks)
+            self.assertTrue(result["notice"])
+            videos.side_effect = None
+            client.post(path + "/hide/abcdefghijk")
+            self.assertFalse(client.post(path + "/refresh").json()["picks"])
+            client.post(path + "/reset/hidden")
+            self.assertTrue(client.post(path + "/refresh").json()["picks"])
+            client.post(path + "/save/abcdefghijk")
+            self.assertFalse(client.post(path + "/refresh").json()["picks"])
+            client.post(path + "/remove/abcdefghijk")
+            client.post(path + "/refresh")
+            self.assertEqual(client.post(path + "/watch/abcdefghijk?weight=-1").json()["ratedCount"], 1)
+            self.assertFalse(client.post(path + "/refresh").json()["picks"])
+            self.assertEqual(client.post(path + "/reset/ratings").json()["ratedCount"], 0)
+            self.assertTrue(client.post(path + "/refresh").json()["picks"])
+            client.put(path, json=dict(enabled=False, interests=[], channels=[]))
+
+    def test_settings_change_during_search(self):
+        from syfu.api.routers import discovery
+        path = "/api/discovery"
+        client.put(path, json=dict(enabled=True, interests=["Math"], channels=[]))
+
+        def disable(query):
+            discovery.configure(discovery.Settings(enabled=False, interests=[], channels=[]))
+            return [{"id": "abcdefghijk"}]
+
+        with patch.object(discovery, "search", disable):
+            self.assertEqual(client.post(path + "/refresh").status_code, 409)
+            self.assertFalse(client.get(path).json()["picks"])
+
     def test_health_and_chat(self):
         self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
         with patch("syfu.api.routers.chat.get_llm", side_effect=ValueError):
@@ -247,6 +326,47 @@ class MemoryTests(unittest.TestCase):
 
 
 class AutomationTests(unittest.TestCase):
+    def test_video_time_preview_and_recheck(self):
+        from datetime import datetime
+        from sqlalchemy.orm import Session
+        from syfu.api.routers import discovery, videos
+        from syfu.models.timetable import TimeSlot, TimeTable
+
+        self.create(dict(title="Pending", minutes=20))
+        with Session(database.db) as session, session.begin():
+            discovery.writable(session).picks = [
+                dict(id="abcdefghijk", title="Study", duration="9:52", channel="Math", reason="Vectors")
+            ]
+        path = "/api/videos/abcdefghijk/schedule"
+        hours = dict(start="09:00", end="17:00")
+        with patch.object(videos, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2096, 2, 1, 8)
+            result = client.post(path, json=hours).json()
+            self.assertEqual(result["start"], "2096-02-01T09:20:00")
+            self.assertEqual(result["end"], "2096-02-01T09:30:00")
+            self.assertFalse(client.get("/api/timetables").json())
+            with Session(database.db) as session, session.begin():
+                table = TimeTable(dayStartTime=datetime(2096, 2, 1, 9), dayEndTime=datetime(2096, 2, 1, 17))
+                session.add(TimeSlot(table=table, title="Meeting",
+                                     timeFrom=datetime(2096, 2, 1, 9, 20).time(),
+                                     timeTo=datetime(2096, 2, 1, 10).time()))
+            self.assertEqual(client.post(path, json=dict(hours, confirm=result["start"])).status_code, 409)
+            revised = client.post(path, json=hours).json()
+            self.assertEqual(revised["start"], "2096-02-01T10:00:00")
+            self.assertTrue(client.post(path, json=dict(hours, confirm=revised["start"])).json()["booked"])
+            self.assertEqual(client.post(path, json=hours).status_code, 409)
+            self.assertEqual(len(client.get("/api/time-slots").json()), 2)
+        with Session(database.db) as session, session.begin():
+            discovery.writable(session).picks = []
+
+    def test_personalized_ranking(self):
+        from syfu.api.routers.discovery import rank
+        videos = [dict(id=str(i), channel=name, reason="math") for i, name in enumerate(["A", "B", "C"])]
+        self.assertEqual(rank(videos, ["@c"], [], set())[0]["channel"], "C")
+        ratings = [dict(channel="b", weight=1, reason="math"), dict(channel="a", weight=-1, reason="math")]
+        self.assertEqual([v["channel"] for v in rank(videos, [], ratings, set())], ["B", "C", "A"])
+        self.assertEqual(rank(videos, [], ratings, {"1"})[0]["channel"], "C")
+
     def tearDown(self):
         from syfu.models.task import Task
         from syfu.models.timetable import TimeTable
@@ -435,3 +555,24 @@ class DistributionTests(unittest.TestCase):
                         database.init_db()
             finally:
                 engine.dispose()
+
+
+class ToolActivityTests(unittest.TestCase):
+    def test_live_graph_tool_events(self):
+        from langchain_core.messages import AIMessage
+        from unittest.mock import Mock
+        model = Mock()
+        model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[dict(name="get_tasks",args={},id="tasks-1")]),
+            AIMessage(content="Done"),
+        ]
+        async def run():
+            return [item async for item in agent.stream_agent("List tasks", str(uuid4()))]
+        with patch.object(agent,"get_llm",return_value=model):
+            events=asyncio.run(run())
+        calls=[event for event in events if event["type"]=="tool"]
+        self.assertEqual([e["phase"] for e in calls],["running","done"])
+        self.assertEqual(calls[0]["id"],calls[1]["id"])
+        self.assertNotIn("prompt_id",calls[0]["input"])
+        self.assertIsInstance(json.loads(calls[1]["result"]),list)
+        self.assertEqual(events[-1]["type"],"done")

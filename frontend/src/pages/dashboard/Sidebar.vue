@@ -8,9 +8,7 @@
   >
     <!-- Brand -->
     <div class="flex items-center h-12 px-3 gap-3 border-b border-white/10 shrink-0">
-      <span
-        class="w-8 h-8 shrink-0 flex items-center justify-center border border-white/30 text-white"
-      >
+      <span class="w-8 h-8 shrink-0 flex items-center justify-center border border-white/30 text-white">
         <Icon name="home" :size="16" />
       </span>
       <span
@@ -22,7 +20,8 @@
       </span>
       <button
         class="ml-auto lg:hidden w-7 h-7 flex items-center justify-center border border-white/20 text-white"
-        aria-label="Close menu" @click.prevent="$emit('close')"
+        aria-label="Close menu"
+        @click.prevent="$emit('close')"
       >
         <Icon name="x" :size="14" />
       </button>
@@ -32,13 +31,27 @@
     <nav class="flex-1 overflow-y-auto px-2 py-3 flex flex-col gap-px bg-white/10">
       <button
         v-for="item in items"
-        :key="item.id" :aria-label="item.label"
+        :key="item.id"
+        :aria-label="item.label"
         class="h-11 flex items-center px-3 gap-3 w-full select-none cursor-pointer"
-        :class="item.id === active ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'"
+        :class="
+          item.id === active ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
+        "
         @click.prevent="onSelect(item.id)"
       >
-        <span class="w-5 h-5 shrink-0 flex items-center justify-center" :class="item.id === active ? 'text-black' : 'text-white'">
+        <span
+          class="relative w-5 h-5 shrink-0 flex items-center justify-center"
+          :class="item.id === active ? 'text-black' : 'text-white'"
+        >
           <Icon :name="item.icon" :size="18" />
+          <span
+            v-if="item.id === 'chat' && unread"
+            role="status"
+            aria-label="Unread chat reply"
+            title="Unread chat reply"
+            class="absolute -right-1 -top-1 size-2.5 bg-blue-500 ring-2 ring-neutral-900"
+            style="border-radius: 50%"
+          ></span>
         </span>
         <span
           v-motion
@@ -57,7 +70,7 @@
         class="h-8 w-full flex items-center px-3 gap-3 border border-white/15 text-white hover:bg-neutral-800"
         @click.prevent="$emit('toggle')"
       >
-        <span class="w-5 h-5 shrink-0 flex items-center justify-center">
+        <span class="relative w-5 h-5 shrink-0 flex items-center justify-center">
           <Icon :name="collapsed ? 'expand' : 'collapse'" :size="18" />
         </span>
         <span
@@ -100,7 +113,7 @@ const items: NavItem[] = [
 ]
 
 const props = withDefaults(
-  defineProps<{ collapsed?: boolean; active?: string; mobileOpen?: boolean }>(),
+  defineProps<{ unread?: boolean; collapsed?: boolean; active?: string; mobileOpen?: boolean }>(),
   { collapsed: false, active: 'home', mobileOpen: false },
 )
 

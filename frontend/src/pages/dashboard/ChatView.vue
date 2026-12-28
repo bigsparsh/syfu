@@ -1,220 +1,284 @@
 <template>
-  <div class="h-full w-full flex flex-col">
-    <!-- thread header -->
-    <div class="relative h-12 flex items-center gap-2 px-4 border-b border-white/15 shrink-0">
-      <Icon name="chat" :size="16" class="text-white" />
-      <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Assistant</h2>
-      <span
-        v-if="promptId"
-        class="hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500 tabular-nums"
-        :title="promptId"
-      >
-        thread {{ promptId.slice(0, 8) }}
-      </span>
-
-      <div class="ml-auto flex items-center gap-3">
-        <button
-          class="text-[10px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
-          :disabled="sending"
-          @click="newThread"
-        >
-          new
-        </button>
-        <button
-          class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-400 hover:text-white transition-colors"
-          @click="menuOpen = !menuOpen"
-        >
-          chats
-          <span class="px-1 py-0.5 bg-white/10 text-[9px] tabular-nums leading-none">
-            {{ threads.length }}
-          </span>
-        </button>
+  <div class="flex h-[calc(100dvh-5rem)] lg:h-full min-w-0 relative">
+    <div class="min-w-0 flex-1 flex flex-col">
+      <!-- thread header -->
+      <div class="relative h-12 flex items-center gap-2 px-4 border-b border-white/15 shrink-0">
+        <Icon name="chat" :size="16" class="text-white" />
+        <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Assistant</h2>
         <span
-          class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500"
+          v-if="promptId"
+          class="hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500 tabular-nums"
+          :title="promptId"
         >
-          <span class="w-1.5 h-1.5 bg-white inline-block"></span> online
+          thread {{ promptId.slice(0, 8) }}
         </span>
-      </div>
 
-      <!-- click-away backdrop -->
-      <div v-if="menuOpen" class="fixed inset-0 z-10" @click="menuOpen = false"></div>
-
-      <!-- saved chats menu -->
-      <div
-        v-if="menuOpen"
-        class="absolute right-3 top-full z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[65vh] overflow-y-auto border border-white/20 bg-black shadow-2xl"
-      >
-        <div class="flex items-center justify-between px-3 py-2.5 border-b border-white/15">
-          <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-white">Saved chats</span>
+        <div class="ml-auto flex items-center gap-3">
           <button
-            class="text-[9px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
+            class="text-xs text-zinc-200 border border-white/20 px-2 py-1"
+            :aria-expanded="toolsOpen"
+            @click="toolsOpen = !toolsOpen"
+          >
+            Tools {{ calls.length }}
+          </button>
+          <button
+            class="text-[10px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
             :disabled="sending"
             @click="newThread"
           >
-            + new
+            new
           </button>
+          <button
+            class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-400 hover:text-white transition-colors"
+            @click="menuOpen = !menuOpen"
+          >
+            chats
+            <span class="px-1 py-0.5 bg-white/10 text-[9px] tabular-nums leading-none">
+              {{ threads.length }}
+            </span>
+          </button>
+          <span
+            class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500"
+          >
+            <span class="w-1.5 h-1.5 bg-white inline-block"></span> {{ sending ? 'Working' : 'Ready' }}
+          </span>
         </div>
 
-        <div class="divide-y divide-white/10">
-          <div v-for="t in sortedThreads" :key="t.id" class="flex items-stretch">
+        <!-- click-away backdrop -->
+        <div v-if="menuOpen" class="fixed inset-0 z-10" @click="menuOpen = false"></div>
+
+        <!-- saved chats menu -->
+        <div
+          v-if="menuOpen"
+          class="absolute right-3 top-full z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[65vh] overflow-y-auto border border-white/20 bg-black shadow-2xl"
+        >
+          <div class="flex items-center justify-between px-3 py-2.5 border-b border-white/15">
+            <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-white">Saved chats</span>
             <button
-              class="flex-1 min-w-0 px-3 py-2.5 text-left border-l-2 transition-colors disabled:opacity-50"
-              :class="
-                t.id === activeId ? 'bg-white/10 border-white' : 'border-transparent hover:bg-white/5'
-              "
+              class="text-[9px] uppercase tracking-wider text-zinc-500 hover:text-white transition-colors disabled:opacity-40"
               :disabled="sending"
-              @click="selectThread(t.id)"
+              @click="newThread"
             >
-              <span class="flex items-baseline gap-2">
-                <span class="truncate text-[11px] font-semibold text-white">{{ t.title }}</span>
-                <span class="ml-auto shrink-0 text-[9px] text-zinc-500 tabular-nums">{{
-                  when(t.updatedAt)
-                }}</span>
-              </span>
-              <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
+              + new
             </button>
-            <button
-              class="shrink-0 px-2.5 text-[14px] text-zinc-600 hover:text-red-300 transition-colors disabled:opacity-30"
-              title="Delete chat"
-              :disabled="sending"
-              @click="removeThread(t.id)"
-            >
-              ×
-            </button>
+          </div>
+
+          <div class="divide-y divide-white/10">
+            <div v-for="t in sortedThreads" :key="t.id" class="flex items-stretch">
+              <button
+                class="flex-1 min-w-0 px-3 py-2.5 text-left border-l-2 transition-colors disabled:opacity-50"
+                :class="
+                  t.id === activeId ? 'bg-white/10 border-white' : 'border-transparent hover:bg-white/5'
+                "
+                :disabled="sending"
+                @click="selectThread(t.id)"
+              >
+                <span class="flex items-baseline gap-2">
+                  <span class="truncate text-[11px] font-semibold text-white">{{ t.title }}</span>
+                  <span class="ml-auto shrink-0 text-[9px] text-zinc-500 tabular-nums">{{
+                    when(t.updatedAt)
+                  }}</span>
+                </span>
+                <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
+              </button>
+              <button
+                class="shrink-0 px-2.5 text-[14px] text-zinc-600 hover:text-red-300 transition-colors disabled:opacity-30"
+                title="Delete chat"
+                :disabled="sending"
+                @click="removeThread(t.id)"
+              >
+                ×
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- thread -->
-    <div ref="scroller" class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
-      <div
-        v-for="m in messages"
-        :key="m.id"
-        v-motion
-        class="max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
-        :class="[
-          m.from === 'me'
-            ? 'bg-white text-black self-end'
-            : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start',
-          !m.text && sending ? 'hidden' : '',
-        ]"
-        :initial="{ opacity: 0, y: 10 }"
-        :animate="{ opacity: 1, y: 0 }"
-        :transition="{ duration: 0.25 }"
-      >
-        <MarkdownBody :content="m.text" />
-        <div class="planner mt-2" v-if="m.from === 'ai' && m.text && m.text !== GREETING && !sending">
-          <ActionForm
-            label="Save to project"
-            @open="prepareResearch"
-            :action="() => saveResearch(m.text)"
-            @saved="savedId = m.id"
-          >
-            <label
-              >Project<select aria-label="Project" required v-model="project">
-                <option value="">Choose a project</option>
-                <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.title }}</option>
-              </select></label
-            >
-            <label>Research title<input required maxlength="100" v-model.trim="researchTitle" /></label>
-            <p>{{ projectStatus }}</p>
-          </ActionForm>
-          <span v-if="savedId === m.id" role="status"> Saved to project</span>
-        </div>
-      </div>
-
-      <!-- transient tool / thinking status -->
-      <div
-        v-if="sending && status"
-        class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed bg-neutral-900 border border-white/15 text-zinc-400 self-start"
-      >
-        <span class="inline-flex items-center gap-2">
-          <span class="w-1.5 h-1.5 bg-white inline-block animate-pulse"></span>
-          {{ status }}
-        </span>
-      </div>
-
-      <div
-        v-if="error"
-        class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed border border-red-500/40 text-red-300 self-start"
-      >
-        {{ error }}
-      </div>
-    </div>
-
-    <!-- composer -->
-    <div class="border-t border-white/15 shrink-0">
-      <!-- markdown toolbar -->
-      <div class="flex flex-wrap items-center gap-1 px-3 pt-2">
-        <span class="mr-1 text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-500">Markdown</span>
-        <button
-          v-for="action in mdActions"
-          :key="action.label"
-          type="button"
-          :title="action.title"
-          class="h-6 min-w-6 px-1.5 border border-white/10 text-[10px] text-zinc-400 hover:border-white/30 hover:text-white transition-colors disabled:opacity-30"
-          :class="action.class"
-          :disabled="sending"
-          @click="action.run"
-        >
-          {{ action.label }}
-        </button>
-        <button
-          type="button"
-          class="ml-1 h-6 px-2 border text-[9px] font-bold uppercase tracking-wider transition-colors disabled:opacity-30"
-          :class="
-            previewing
-              ? 'border-white bg-white text-black'
-              : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
-          "
-          :disabled="sending"
-          @click="togglePreview"
-        >
-          {{ previewing ? 'Edit' : 'Preview' }}
-        </button>
-        <span class="ml-auto hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-600">
-          Enter to send · Shift+Enter for a new line
-        </span>
-      </div>
-
-      <div class="flex items-end gap-2 px-3 pb-3 pt-2">
-        <!-- rendered markdown preview -->
+      <!-- thread -->
+      <div ref="scroller" class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
         <div
-          v-if="previewing"
-          class="flex-1 min-h-[104px] max-h-[240px] overflow-y-auto px-3.5 py-3 border border-white/15 bg-neutral-950 text-[14px] text-zinc-200"
+          v-for="m in messages"
+          :key="m.id"
+          v-motion
+          class="max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
+          :class="[
+            m.from === 'me'
+              ? 'bg-white text-black self-end'
+              : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start',
+            !m.text && sending ? 'hidden' : '',
+          ]"
+          :initial="{ opacity: 0, y: 10 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ duration: 0.25 }"
         >
-          <MarkdownBody v-if="draft.trim()" :content="draft" />
-          <p v-else class="text-zinc-500">Nothing to preview yet — switch to Edit and start typing.</p>
+          <MarkdownBody :content="m.text" />
+          <div class="planner mt-2" v-if="m.from === 'ai' && m.text && m.text !== GREETING && !sending">
+            <ActionForm
+              label="Save to project"
+              @open="prepareResearch"
+              :action="() => saveResearch(m.text)"
+              @saved="savedId = m.id"
+            >
+              <label
+                >Project<select aria-label="Project" required v-model="project">
+                  <option value="">Choose a project</option>
+                  <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.title }}</option>
+                </select></label
+              >
+              <label
+                >Research title<input required maxlength="100" v-model.trim="researchTitle"
+              /></label>
+              <p>{{ projectStatus }}</p>
+            </ActionForm>
+            <span v-if="savedId === m.id" role="status"> Saved to project</span>
+          </div>
         </div>
 
-        <!-- editor -->
-        <textarea
-          v-else
-          ref="inputEl"
-          v-model="draft"
-          :disabled="sending"
-          rows="3"
-          placeholder="Ask SYFU to plan your day… Markdown works here: **bold**, `code`, - lists"
-          class="flex-1 min-h-[104px] max-h-[240px] px-3.5 py-3 bg-transparent border border-white/15 text-white text-[14px] leading-relaxed placeholder:text-zinc-500 outline-none focus:border-white/40 disabled:opacity-60 resize-none overflow-y-auto"
-          @keydown="onComposerKeydown"
-          @input="autosize"
-        ></textarea>
-
-        <button
-          class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-white text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
-          :disabled="sending || !draft.trim()"
-          @click="send"
+        <!-- transient tool / thinking status -->
+        <div
+          v-if="sending && status"
+          class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed bg-neutral-900 border border-white/15 text-zinc-400 self-start"
         >
-          {{ sending ? '…' : 'Send' }}
-        </button>
+          <span class="inline-flex items-center gap-2">
+            <span class="w-1.5 h-1.5 bg-white inline-block animate-pulse"></span>
+            {{ status }}
+          </span>
+        </div>
+
+        <div
+          v-if="error"
+          class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed border border-red-500/40 text-red-300 self-start"
+        >
+          {{ error }}
+        </div>
+      </div>
+
+      <!-- composer -->
+      <div class="border-t border-white/15 shrink-0">
+        <!-- markdown toolbar -->
+        <div class="flex flex-wrap items-center gap-1 px-3 pt-2">
+          <span class="mr-1 text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-500"
+            >Markdown</span
+          >
+          <button
+            v-for="action in mdActions"
+            :key="action.label"
+            type="button"
+            :title="action.title"
+            class="h-6 min-w-6 px-1.5 border border-white/10 text-[10px] text-zinc-400 hover:border-white/30 hover:text-white transition-colors disabled:opacity-30"
+            :class="action.class"
+            :disabled="sending"
+            @click="action.run"
+          >
+            {{ action.label }}
+          </button>
+          <button
+            type="button"
+            class="ml-1 h-6 px-2 border text-[9px] font-bold uppercase tracking-wider transition-colors disabled:opacity-30"
+            :class="
+              previewing
+                ? 'border-white bg-white text-black'
+                : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+            "
+            :disabled="sending"
+            @click="togglePreview"
+          >
+            {{ previewing ? 'Edit' : 'Preview' }}
+          </button>
+          <span class="ml-auto hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-600">
+            Enter to send · Shift+Enter for a new line
+          </span>
+        </div>
+
+        <div class="flex items-end gap-2 px-3 pb-3 pt-2">
+          <!-- rendered markdown preview -->
+          <div
+            v-if="previewing"
+            class="flex-1 min-h-[104px] max-h-[240px] overflow-y-auto px-3.5 py-3 border border-white/15 bg-neutral-950 text-[14px] text-zinc-200"
+          >
+            <MarkdownBody v-if="draft.trim()" :content="draft" />
+            <p v-else class="text-zinc-500">Nothing to preview yet — switch to Edit and start typing.</p>
+          </div>
+
+          <!-- editor -->
+          <textarea
+            v-else
+            ref="inputEl"
+            v-model="draft"
+            :disabled="sending"
+            rows="3"
+            placeholder="Ask SYFU to plan your day… Markdown works here: **bold**, `code`, - lists"
+            class="flex-1 min-h-[104px] max-h-[240px] px-3.5 py-3 bg-transparent border border-white/15 text-white text-[14px] leading-relaxed placeholder:text-zinc-500 outline-none focus:border-white/40 disabled:opacity-60 resize-none overflow-y-auto"
+            @keydown="onComposerKeydown"
+            @input="autosize"
+          ></textarea>
+
+          <button
+            class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-white text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+            :disabled="sending || !draft.trim()"
+            @click="send"
+          >
+            {{ sending ? '…' : 'Send' }}
+          </button>
+        </div>
       </div>
     </div>
+    <aside
+      v-if="toolsOpen"
+      aria-label="Tool activity"
+      class="absolute inset-0 z-10 xl:static xl:w-[34%] flex flex-col bg-neutral-950 border border-white/15 min-w-0"
+    >
+      <header class="h-12 px-4 border-b border-white/15 flex items-center gap-2 shrink-0">
+        <h3 class="sora font-bold uppercase tracking-widest text-xs">Tool activity</h3>
+        <span class="text-zinc-400 text-xs">{{ calls.length }}</span>
+        <button class="ml-auto p-2" aria-label="Close tool activity" @click="toolsOpen = false">
+          <Icon name="x" :size="15" />
+        </button>
+      </header>
+      <div class="overflow-auto grow p-3 space-y-3">
+        <p v-if="!calls.length" class="text-sm text-zinc-400 p-2">
+          When the assistant uses a tool, its inputs and results appear here.
+        </p>
+        <details
+          v-for="(call, i) in calls"
+          :key="call.key"
+          :open="i === 0"
+          class="border border-white/15 text-xs bg-black"
+        >
+          <summary class="cursor-pointer p-3 break-all">
+            <span class="font-mono">{{ call.name }}</span>
+            <span
+              class="block mt-1 ml-4"
+              :class="
+                call.phase === 'failed'
+                  ? 'text-red-300'
+                  : call.phase === 'running'
+                    ? 'text-blue-400 animate-pulse'
+                    : 'text-emerald-300'
+              "
+              >{{
+                call.phase === 'done' ? 'Completed' : call.phase === 'failed' ? 'Failed' : 'Running…'
+              }}</span
+            >
+          </summary>
+          <div class="border-t border-white/10 p-3">
+            <p class="truncate text-zinc-400 mb-3" :title="call.question">{{ call.question }}</p>
+            <h4 class="uppercase tracking-widest text-zinc-400">Input</h4>
+            <pre class="my-2 whitespace-pre-wrap break-all">{{ pretty(call.input) }}</pre>
+            <h4 class="uppercase tracking-widest text-zinc-400 mt-4">Result</h4>
+            <pre class="mt-2 whitespace-pre-wrap break-all">{{
+              pretty(call.result) || (call.phase === 'running' ? 'Waiting…' : 'No output')
+            }}</pre>
+            <p class="mt-2 text-amber-300" v-if="call.truncated">Output shortened for display.</p>
+          </div>
+        </details>
+      </div>
+    </aside>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue'
 import Icon from '../../components/Icon.vue'
 import ActionForm from './ActionForm.vue'
 import { automation } from '../../lib/automation'
@@ -243,9 +307,21 @@ function saveResearch(body: string) {
 }
 import MarkdownBody from '../../components/MarkdownBody.vue'
 import { invalidate } from '../../lib/workspace'
-import { streamChat } from '../../lib/chatApi'
+import { streamChat, type ToolEvent } from '../../lib/chatApi'
 
+const emit = defineEmits<{ unread: [value: boolean] }>()
+const toolsOpen = ref(window.innerWidth >= 1280)
+let visible = false
+function pretty(value?: string) {
+  if (!value) return ''
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2)
+  } catch {
+    return value
+  }
+}
 interface Message {
+  calls?: ToolEvent[]
   id: number
   from: 'me' | 'ai'
   text: string
@@ -342,6 +418,17 @@ nextId =
 
 const activeThread = computed(() => threads.value.find((thread) => thread.id === activeId.value) ?? null)
 const messages = computed(() => activeThread.value?.messages ?? [])
+const calls = computed(() =>
+  messages.value
+    .flatMap((m, i) =>
+      (m.calls ?? []).map((c, index) => ({
+        ...c,
+        key: m.id + '-' + index,
+        question: messages.value[i - 1]?.text,
+      })),
+    )
+    .reverse(),
+)
 const promptId = computed(() => activeThread.value?.promptId ?? null)
 const sortedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
 
@@ -470,12 +557,21 @@ function scrollToBottom() {
 }
 
 function focusInput() {
-  inputEl.value?.focus()
+  if (visible) inputEl.value?.focus()
 }
 
 function persistNow() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.value))
+    const data = JSON.stringify(threads.value)
+    // Preserve the conversation even if cached results grow beyond browser quota.
+    try {
+      localStorage.setItem(STORAGE_KEY, data)
+    } catch {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(threads.value, (k, v) => (k === 'calls' ? undefined : v)),
+      )
+    }
     if (activeId.value) localStorage.setItem(ACTIVE_KEY, activeId.value)
   } catch {
     /* storage unavailable or full */
@@ -624,8 +720,16 @@ async function send() {
       onMeta: (pid) => {
         thread.promptId = pid
       },
+      onTool: (event) => {
+        reply.calls ??= []
+        const entries = reply.calls
+        const existing = entries.find((c) => c.id === event.id && c.phase === 'running')
+        if (existing) Object.assign(existing, event)
+        else entries.push(event)
+        status.value = event.phase === 'running' ? 'Running ' + event.name : 'Thinking'
+      },
       onStatus: (toolName) => {
-        status.value = `Using ${toolName}`
+        status.value = 'Finished ' + toolName
       },
       onToken: (chunk) => {
         status.value = ''
@@ -644,10 +748,18 @@ async function send() {
     if (!reply.text.trim()) reply.text = 'Done.'
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
+    if (reply.calls?.length && !reply.text.trim()) reply.text = error.value
     if (!reply.text.trim()) {
       thread.messages = thread.messages.filter((message) => message !== reply)
     }
   } finally {
+    for (const call of reply.calls ?? []) {
+      if (call.phase === 'running') {
+        call.phase = 'failed'
+        call.result = 'Stream interrupted.'
+      }
+    }
+    if (!visible || document.hidden) emit('unread', true)
     invalidate()
     thread.updatedAt = Date.now()
     sending.value = false
@@ -660,7 +772,18 @@ async function send() {
   }
 }
 
-onMounted(() => {
+function acknowledge() {
+  if (visible && !document.hidden) emit('unread', false)
+}
+onDeactivated(() => {
+  visible = false
+  menuOpen.value = false
+})
+document.addEventListener('visibilitychange', acknowledge)
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', acknowledge))
+onActivated(() => {
+  visible = true
+  acknowledge()
   nextTick(() => {
     scrollToBottom()
     focusInput()

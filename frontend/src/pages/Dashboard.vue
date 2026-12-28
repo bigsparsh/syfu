@@ -3,6 +3,7 @@
     <!-- Retractable sidebar (drawer on mobile) -->
     <Sidebar
       class="h-full"
+      :unread="unread"
       :collapsed="collapsed"
       :active="active"
       :mobile-open="mobileOpen"
@@ -29,6 +30,11 @@
           aria-label="Open menu"
           @click="mobileOpen = true"
         >
+          <span
+            v-if="unread"
+            class="absolute size-2 bg-blue-500 translate-x-2 -translate-y-2"
+            style="border-radius: 50%"
+          ></span>
           <Icon name="menu" :size="16" />
         </button>
         <h1
@@ -55,8 +61,10 @@
         <ProjectsView v-else-if="active === 'projects'" class="lg:h-full" />
         <TimetableView v-else-if="active === 'timetable'" class="lg:h-full" />
         <PlannerView v-else-if="active === 'suggestions'" />
-        <ChatView v-else-if="active === 'chat'" class="lg:h-full" />
         <AnalyticsView v-else-if="active === 'analytics'" />
+        <KeepAlive>
+          <ChatView v-if="active === 'chat'" @unread="unread = $event" />
+        </KeepAlive>
       </div>
     </div>
   </div>
@@ -80,6 +88,7 @@ import AnalyticsView from './dashboard/AnalyticsView.vue'
 import ReminderBar from './dashboard/ReminderBar.vue'
 import Icon from '../components/Icon.vue'
 
+const unread = ref(false)
 const collapsed = ref(preferences.collapsed)
 const mobileOpen = ref(false)
 

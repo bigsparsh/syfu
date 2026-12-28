@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VideoPicks from './VideoPicks.vue'
 import { computed, ref, onUnmounted } from 'vue'
 import { today, useWorkspace } from '../../lib/workspace'
 import { listTasks, type Task } from '../../lib/tasksApi'
@@ -118,6 +119,7 @@ const next = computed(() =>
           </RouterLink>
         </section>
       </div>
+      <VideoPicks />
     </template>
   </div>
 </template>
