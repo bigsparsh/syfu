@@ -22,6 +22,12 @@ class Task(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("project.id", ondelete="SET NULL"), nullable=True
     )
+    minutes: Mapped[int] = mapped_column(default=30)
+    recurrence: Mapped[str] = mapped_column(default="none")
+    reminder: Mapped[int | None] = mapped_column()
+    completedAt: Mapped[datetime | None] = mapped_column()
+    spawned: Mapped[bool] = mapped_column(default=False)
+    anchor: Mapped[int | None] = mapped_column()
     task_points: Mapped[list["TaskPoint"]] = relationship(
         back_populates="task", cascade="all, delete-orphan"
     )

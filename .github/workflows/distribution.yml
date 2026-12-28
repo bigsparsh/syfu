@@ -1,0 +1,43 @@
+name: Desktop distribution
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: oven-sh/setup-bun@v2
+      - name: Install locked backend
+        run: uv sync --project backend --locked
+      - name: Install browser
+        run: uv run --project backend --locked python -m playwright install --with-deps chromium
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Test API, migration and recovery
+        working-directory: backend
+        run: uv run --locked python -m unittest discover -s tests -b
+      - name: Exercise dashboard
+        run: uv run --project backend --locked python frontend/tests/workflows.py
+      - name: Bundle native runtime and frontend
+        run: uv run --project backend --locked python desktop/build.py
+      - name: Check distribution contents and checksum
+        run: uv run --project backend --locked python desktop/verify.py
+      - name: Test installation and restore
+        run: uv run --project backend --locked python desktop/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SYFU-${{ runner.os }}-${{ runner.arch }}
+          path: release/*
+          if-no-files-found: error

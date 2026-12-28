@@ -4,10 +4,17 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 
-from syfu.agents.agent import new_prompt_id, run_agent, stream_agent
+from syfu.agents.agent import forget_thread, get_llm, new_prompt_id, run_agent, stream_agent
 from syfu.schemas.chat import ChatRequest, ChatResponse
 
 chat_router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+def require_model():
+    try:
+        get_llm()
+    except (ValueError, IndexError) as exc:
+        raise HTTPException(503, "Chat unavailable. Configure Gemini credentials and models.") from exc
 
 
 def _resolve_prompt_id(prompt_id: str | None) -> str:
@@ -32,6 +39,7 @@ async def chat(payload: ChatRequest):
     generated id for continuing the conversation.
     """
     prompt_id = _resolve_prompt_id(payload.prompt_id)
+    require_model()
     reply = await run_agent(payload.message, prompt_id)
     return ChatResponse(prompt_id=prompt_id, reply=reply)
 
@@ -45,12 +53,14 @@ async def chat_stream(payload: ChatRequest):
     """
     prompt_id = _resolve_prompt_id(payload.prompt_id)
 
+    require_model()
+
     async def event_stream():
         try:
             async for event in stream_agent(payload.message, prompt_id):
                 yield json.dumps(event) + "\n"
-        except Exception as err:  # surface agent failures to the client
-            yield json.dumps({"type": "error", "detail": str(err)}) + "\n"
+        except Exception:
+            yield json.dumps({"type": "error", "detail": "Chat failed. Check the model configuration."}) + "\n"
 
     return StreamingResponse(
         event_stream(),
@@ -60,3 +70,9 @@ async def chat_stream(payload: ChatRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@chat_router.delete("/{prompt_id}")
+async def delete_thread(prompt_id: UUID):
+    await forget_thread(str(prompt_id))
+    return {"deleted": True}

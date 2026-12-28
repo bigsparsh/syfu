@@ -1,7 +1,7 @@
 <template>
   <div class="h-full w-full flex flex-col bg-neutral-950 border border-white/15 min-h-0">
     <!-- Toolbar -->
-    <div class="h-11 flex items-center gap-3 px-3 border-b border-white/15 shrink-0">
+    <div class="min-h-11 flex flex-wrap py-2 items-center gap-3 px-3 border-b border-white/15 shrink-0">
       <Icon name="tasks" :size="15" class="text-white" />
       <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Tasks</h2>
       <span class="text-[10px] text-zinc-500 tabular-nums">{{ tasks.length }}</span>
@@ -15,6 +15,7 @@
         />
         <button
           class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+          aria-label="New"
           @click="openCreate"
         >
           <Icon name="plus" :size="14" />
@@ -29,7 +30,9 @@
         v-for="f in filters"
         :key="f.id"
         class="px-3 h-7 text-[10px] font-bold uppercase tracking-wider"
-        :class="filter === f.id ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'"
+        :class="
+          filter === f.id ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
+        "
         @click="filter = f.id"
       >
         {{ f.label }}<span class="ml-1.5 text-[9px] tabular-nums opacity-70">{{ countFor(f.id) }}</span>
@@ -43,19 +46,29 @@
         v-if="error"
         class="mx-3 my-3 px-3 py-2 border border-white/15 bg-neutral-900 text-[11px] text-zinc-300"
       >
-        <span class="font-bold text-white uppercase tracking-wider text-[10px] mr-2">API unreachable</span>
+        <span class="font-bold text-white uppercase tracking-wider text-[10px] mr-2"
+          >API unreachable</span
+        >
         {{ error }} — start the backend (uv run python -m syfu.main) and refresh.
       </div>
 
       <!-- loading -->
-      <div v-else-if="loading" class="py-10 text-center text-[11px] text-zinc-500 uppercase tracking-widest">
+      <div
+        v-else-if="loading"
+        class="py-10 text-center text-[11px] text-zinc-500 uppercase tracking-widest"
+      >
         Loading…
       </div>
 
       <!-- empty -->
-      <div v-else-if="visibleTasks.length === 0" class="py-12 flex flex-col items-center gap-3 text-zinc-500">
+      <div
+        v-else-if="visibleTasks.length === 0"
+        class="py-12 flex flex-col items-center gap-3 text-zinc-500"
+      >
         <Icon name="listChecks" :size="26" />
-        <p class="text-[12px] text-zinc-400">No tasks {{ query ? 'matching &quot;' + query + '&quot;' : 'here' }}.</p>
+        <p class="text-[12px] text-zinc-400">
+          No tasks {{ query ? 'matching &quot;' + query + '&quot;' : 'here' }}.
+        </p>
       </div>
 
       <!-- rows -->
@@ -63,7 +76,7 @@
         v-for="(task, i) in visibleTasks"
         :key="task.id"
         v-motion
-        class="flex items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
+        class="flex flex-wrap items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
         :class="task.completed ? 'opacity-60' : ''"
         :initial="{ opacity: 0, y: 10 }"
         :animate="{ opacity: 1, y: 0 }"
@@ -82,8 +95,13 @@
         <!-- body -->
         <div class="min-w-0 flex-1">
           <p class="text-[13px] font-semibold text-white truncate">{{ task.title }}</p>
-          <p v-if="task.description" class="text-[11px] text-zinc-400 line-clamp-2">{{ task.description }}</p>
-          <div v-if="task.assocDate || task.deadline" class="mt-1 flex items-center gap-2 text-[10px] tabular-nums text-zinc-500">
+          <p v-if="task.description" class="text-[11px] text-zinc-400 line-clamp-2">
+            {{ task.description }}
+          </p>
+          <div
+            v-if="task.assocDate || task.deadline"
+            class="mt-1 flex items-center gap-2 text-[10px] tabular-nums text-zinc-500"
+          >
             <span v-if="task.deadline">
               <Icon name="clock" :size="11" class="mr-1 inline" />{{ formatDate(task.deadline) }}
             </span>
@@ -91,6 +109,14 @@
               <Icon name="calendarDays" :size="11" class="mr-1 inline" />{{ formatDate(task.assocDate) }}
             </span>
           </div>
+          <small class="block text-zinc-400"
+            >{{ task.minutes }} min {{ task.recurrence === 'none' ? '' : ' · ' + task.recurrence }}
+            {{ task.reminder === null ? '' : ' · Reminder ' + task.reminder + ' min before' }}</small
+          >
+          <small v-if="task.project_id">{{
+            projects.find((p) => p.id === task.project_id)?.title
+          }}</small>
+          <PointsPanel :parent="task.id" :points="task.points" :client="taskPoints" @changed="load" />
         </div>
 
         <!-- meta + actions -->
@@ -98,17 +124,26 @@
           <span
             class="px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-widest"
             :class="prioClass(task.priority)"
-          >{{ labelFor(task.priority) }}</span>
-          <button class="w-6 h-6 flex items-center justify-center border border-white/15 text-white" title="Edit" @click="openEdit(task)">
+            >{{ labelFor(task.priority) }}</span
+          >
+          <button
+            class="w-6 h-6 flex items-center justify-center border border-white/15 text-white"
+            title="Edit"
+            @click="openEdit(task)"
+          >
             <Icon name="pencil" :size="12" />
           </button>
-          <button class="w-6 h-6 flex items-center justify-center border border-white/15 text-white" title="Delete" @click="removeTask(task)">
+          <button
+            class="w-6 h-6 flex items-center justify-center border border-white/15 text-white"
+            title="Delete"
+            @click="removeTask(task)"
+          >
             <Icon name="trash" :size="12" />
           </button>
         </div>
       </div>
     </div>
-<!-- Create / Edit form -->
+    <!-- Create / Edit form -->
     <transition name="slide">
       <form
         v-if="formOpen"
@@ -116,16 +151,42 @@
         @submit.prevent="submit"
       >
         <div class="flex flex-col min-w-0">
-          <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Title</label>
-          <input v-model="draft.title" required type="text" class="h-8 w-40 px-2 bg-transparent border border-white/20 text-white text-[11px] outline-none" />
+          <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Project</label>
+          <select
+            aria-label="Project"
+            class="bg-neutral-900 h-8 max-w-40 text-xs"
+            v-model="draft.project"
+          >
+            <option value="">No project</option>
+            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.title }}</option>
+          </select>
+        </div>
+        <div class="flex flex-col min-w-0">
+          <label for="task-title" class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5"
+            >Title</label
+          >
+          <input
+            id="task-title"
+            v-model.trim="draft.title"
+            required
+            type="text"
+            class="h-8 w-40 px-2 bg-transparent border border-white/20 text-white text-[11px] outline-none"
+          />
         </div>
         <div class="flex flex-col min-w-0">
           <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Description</label>
-          <input v-model="draft.description" type="text" class="h-8 w-44 px-2 bg-transparent border border-white/20 text-white text-[11px] outline-none" />
+          <input
+            v-model="draft.description"
+            type="text"
+            class="h-8 w-44 px-2 bg-transparent border border-white/20 text-white text-[11px] outline-none"
+          />
         </div>
         <div class="flex flex-col">
           <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Priority</label>
-          <select v-model="draft.priority" class="h-8 px-2 bg-neutral-900 border border-white/20 text-white text-[11px] outline-none">
+          <select
+            v-model="draft.priority"
+            class="h-8 px-2 bg-neutral-900 border border-white/20 text-white text-[11px] outline-none"
+          >
             <option value="important">Important</option>
             <option value="do_it">Do it</option>
             <option value="chill">Chill</option>
@@ -133,16 +194,62 @@
         </div>
         <div class="flex flex-col">
           <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Assoc date</label>
-          <input v-model="draft.assocDate" type="datetime-local" class="h-8 px-2 bg-transparent border border-white/20 text-white text-[10px] outline-none" />
+          <input
+            v-model="draft.assocDate"
+            type="datetime-local"
+            class="h-8 px-2 bg-transparent border border-white/20 text-white text-[10px] outline-none"
+          />
         </div>
         <div class="flex flex-col">
           <label class="text-[8px] uppercase tracking-widest text-zinc-500 mb-0.5">Deadline</label>
-          <input v-model="draft.deadline" type="datetime-local" class="h-8 px-2 bg-transparent border border-white/20 text-white text-[10px] outline-none" />
+          <input
+            v-model="draft.deadline"
+            type="datetime-local"
+            class="h-8 px-2 bg-transparent border border-white/20 text-white text-[10px] outline-none"
+          />
         </div>
-        <button type="submit" class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black" :disabled="busy">
+        <label class="grid text-xs gap-1"
+          >Minutes<input
+            class="bg-neutral-900 p-2 w-20"
+            type="number"
+            min="1"
+            max="720"
+            v-model.number="draft.minutes"
+        /></label>
+        <label class="grid text-xs gap-1"
+          >Repeat on completion<select class="bg-neutral-900 p-2" v-model="draft.recurrence">
+            <option>none</option>
+            <option>daily</option>
+            <option>weekly</option>
+            <option>monthly</option>
+          </select></label
+        >
+        <label class="grid text-xs gap-1"
+          >Reminder<select
+            aria-label="Reminder"
+            class="bg-neutral-900 p-2"
+            :disabled="!draft.deadline"
+            v-model="draft.reminder"
+          >
+            <option :value="null">Off</option>
+            <option v-for="n in [0, 5, 15, 30, 60, 1440]" :value="n" :key="n">
+              {{ n ? n + ' min before' : 'At deadline' }}
+            </option>
+          </select></label
+        >
+        <button
+          type="submit"
+          class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+          :disabled="busy"
+        >
           {{ editing ? 'Save' : 'Create' }}
         </button>
-        <button type="button" class="h-8 px-2.5 text-[10px] font-bold uppercase tracking-wider border border-white/20 text-white" @click="closeForm" :disabled="busy">
+        <button
+          type="button"
+          class="h-8 px-2.5 text-[10px] font-bold uppercase tracking-wider border border-white/20 text-white"
+          @click="closeForm"
+          :disabled="busy"
+        >
           Cancel
         </button>
       </form>
@@ -151,12 +258,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { useWorkspace, invalidate } from '../../lib/workspace'
+
+import PointsPanel from './PointsPanel.vue'
+
+import { computed, reactive, ref } from 'vue'
 import Icon from '../../components/Icon.vue'
 import {
   createTasks,
   deleteTasks,
   listTasks,
+  taskPoints,
   setTaskCompleted,
   updateTasks,
   type Priority,
@@ -166,6 +278,8 @@ import {
 // ---------------------------------------------------------------------------
 // View state
 // ---------------------------------------------------------------------------
+import { listProjects, type Project } from '../../lib/projectsApi'
+const projects = ref<Project[]>([])
 const tasks = ref<Task[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -202,7 +316,7 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    tasks.value = await listTasks()
+    ;[tasks.value, projects.value] = await Promise.all([listTasks(), listProjects()])
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
     tasks.value = []
@@ -211,7 +325,7 @@ async function load() {
   }
 }
 
-onMounted(load)
+useWorkspace(load)
 
 // ---------------------------------------------------------------------------
 // Row actions
@@ -221,6 +335,7 @@ async function toggleComplete(task: Task) {
   task.completed = !prev // optimistic
   try {
     await setTaskCompleted(task.id, !prev)
+    invalidate()
   } catch (e) {
     task.completed = prev
     error.value = e instanceof Error ? e.message : String(e)
@@ -232,7 +347,7 @@ async function removeTask(task: Task) {
   busy.value = true
   try {
     await deleteTasks([task.id])
-    tasks.value = tasks.value.filter((t) => t.id !== task.id)
+    invalidate()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -246,6 +361,10 @@ async function removeTask(task: Task) {
 const editing = ref<Task | null>(null)
 const formOpen = ref(false)
 const draft = reactive({
+  minutes: 30,
+  recurrence: 'none',
+  reminder: null as number | null,
+  project: '',
   title: '',
   description: '',
   priority: 'chill' as Priority,
@@ -255,6 +374,8 @@ const draft = reactive({
 
 function openCreate() {
   editing.value = null
+  Object.assign(draft, { minutes: 30, recurrence: 'none', reminder: null })
+  draft.project = ''
   draft.title = ''
   draft.description = ''
   draft.priority = 'chill'
@@ -265,6 +386,8 @@ function openCreate() {
 
 function openEdit(task: Task) {
   editing.value = task
+  Object.assign(draft, { minutes: task.minutes, recurrence: task.recurrence, reminder: task.reminder })
+  draft.project = task.project_id ?? ''
   draft.title = task.title
   draft.description = task.description ?? ''
   draft.priority = task.priority
@@ -290,6 +413,10 @@ async function submit() {
         {
           id: editing.value.id,
           title: draft.title,
+          minutes: draft.minutes,
+          recurrence: draft.recurrence,
+          reminder: draft.deadline ? draft.reminder : null,
+          project_id: draft.project || null,
           description: draft.description || null,
           priority: draft.priority,
           assocDate: inputToDt(draft.assocDate),
@@ -300,6 +427,10 @@ async function submit() {
       const created = await createTasks([
         {
           title: draft.title,
+          minutes: draft.minutes,
+          recurrence: draft.recurrence,
+          reminder: draft.deadline ? draft.reminder : null,
+          project_id: draft.project || null,
           description: draft.description || null,
           priority: draft.priority,
           assocDate: inputToDt(draft.assocDate),
@@ -309,7 +440,7 @@ async function submit() {
       tasks.value = [...tasks.value, ...created]
     }
     closeForm()
-    await load()
+    invalidate()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -320,8 +451,7 @@ async function submit() {
 // ---------------------------------------------------------------------------
 // Presentation helpers
 // ---------------------------------------------------------------------------
-const labelFor = (p: Priority) =>
-  ({ important: 'Important', do_it: 'Do it', chill: 'Chill' })[p]
+const labelFor = (p: Priority) => ({ important: 'Important', do_it: 'Do it', chill: 'Chill' })[p]
 
 const prioClass = (p: Priority) =>
   ({

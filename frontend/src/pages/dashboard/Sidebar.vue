@@ -16,13 +16,13 @@
       <span
         v-motion
         class="font-black text-lg tracking-[0.3em] text-white sora whitespace-nowrap"
-        :animate="{ opacity: collapsed || isMobile ? 0 : 1 }"
+        :animate="{ opacity: collapsed && !isMobile ? 0 : 1 }"
       >
         SYFU
       </span>
       <button
         class="ml-auto lg:hidden w-7 h-7 flex items-center justify-center border border-white/20 text-white"
-        @click.prevent="$emit('close')"
+        aria-label="Close menu" @click.prevent="$emit('close')"
       >
         <Icon name="x" :size="14" />
       </button>
@@ -32,7 +32,7 @@
     <nav class="flex-1 overflow-y-auto px-2 py-3 flex flex-col gap-px bg-white/10">
       <button
         v-for="item in items"
-        :key="item.id"
+        :key="item.id" :aria-label="item.label"
         class="h-11 flex items-center px-3 gap-3 w-full select-none cursor-pointer"
         :class="item.id === active ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'"
         @click.prevent="onSelect(item.id)"
@@ -43,7 +43,7 @@
         <span
           v-motion
           class="flex-1 min-w-0 text-left text-[13px] font-medium truncate whitespace-nowrap"
-          :animate="{ opacity: collapsed || isMobile ? 0 : 1, x: collapsed ? -6 : 0 }"
+          :animate="{ opacity: collapsed && !isMobile ? 0 : 1, x: collapsed ? -6 : 0 }"
           :transition="{ duration: 0.18 }"
         >
           {{ item.label }}
@@ -89,10 +89,13 @@ interface NavItem {
 const items: NavItem[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'tasks', label: 'Tasks', icon: 'tasks' },
+  { id: 'agendas', label: 'Agendas', icon: 'target' },
   { id: 'projects', label: 'Projects', icon: 'projects' },
   { id: 'timetable', label: 'Timetable', icon: 'timetable' },
   { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
   { id: 'chat', label: 'Chat', icon: 'chat' },
+  { id: 'memory', label: 'Memory', icon: 'inbox' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
   { id: 'analytics', label: 'Analytics', icon: 'analytics' },
 ]
 

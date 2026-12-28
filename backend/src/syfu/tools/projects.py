@@ -163,7 +163,8 @@ def delete_projects(ids: list[str], prompt_id: str) -> str:
         return f"Error occured: {err}"
 
     with Session(db) as session:
-        session.execute(delete(Project).where(Project.id.in_(uuids)))
+        if session.execute(delete(Project).where(Project.id.in_(uuids))).rowcount != len(set(uuids)):
+            return "Error: record not found"
         session.commit()
         res = f"Successfully deleted projects with IDs {ids}"
         create_tool_log("delete_projects", json.dumps(ids), res, prompt_id)
@@ -190,12 +191,7 @@ def update_projects(projects: list[UpdateProjectSchema], prompt_id: str) -> str:
     """
 
     print("[tool-invoke][update_projects]")
-    print(projects)
-    try:
-        projects = [p.model_dump(exclude_unset=True) for p in projects]
-        projects = [{k: v for k, v in p.items() if v is not None} for p in projects]
-    except Exception as err:
-        print(f"Error occured while updating projects: {err}")
+    projects = [item.model_dump(exclude_unset=True) for item in projects]
 
     with Session(db) as session:
         session.bulk_update_mappings(Project, projects)

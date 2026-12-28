@@ -1,0 +1,437 @@
+"""Run in a fresh process with python -m unittest discover -s tests."""
+import asyncio
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import platformdirs
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+
+import syfu.core.db as database
+
+
+def setUpModule():
+    global client, agent, worker, brain, log
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    root = Path(temp.name)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "background/src"))
+    for name in ("user_cache_dir", "user_cache_path"):
+        unittest.enterModuleContext(patch.object(platformdirs, name, return_value=root))
+    engine = create_engine(f"sqlite:///{root / 'test.db'}")
+    event.listen(engine, "connect", database._enable_sqlite_foreign_keys)
+    unittest.enterModuleContext(patch.object(database, "db", engine))
+    unittest.addModuleCleanup(engine.dispose)
+    import background as worker
+    from background.utils import log
+    from background.tools import brain
+    from syfu.agents import agent
+    from syfu.main import app
+    client = unittest.enterModuleContext(TestClient(app))
+
+
+class PhaseOne(unittest.TestCase):
+    def test_health_and_chat(self):
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+        with patch("syfu.api.routers.chat.get_llm", side_effect=ValueError):
+            for path in ("chat", "chat/stream"):
+                self.assertEqual(client.post("/api/" + path, json={"message": "hi"}).status_code, 503)
+
+    def test_validation(self):
+        for collection in ("tasks", "projects", "agendas", "time-slots", "timetables"):
+            path = "/api/" + collection
+            self.assertEqual(client.get(path).status_code, 200)
+            self.assertEqual(client.get(path + "/bad").status_code, 422)
+            self.assertEqual(client.get(path + "/" + str(uuid4())).status_code, 404)
+        self.assertEqual(client.patch("/api/tasks", json=[{"title": "x"}]).status_code, 422)
+        self.assertEqual(client.patch(f"/api/tasks/{uuid4()}/complete", json={}).status_code, 404)
+
+    def test_task_edits(self):
+        url = "/api/tasks"
+        row = {"title": "Start", "description": "text", "deadline": "2026-12-30T12:00:00"}
+        task = client.post(url, json={"tasks": [row]}).json()[0]
+        uid = task["id"]
+        self.assertEqual(client.patch(url, json=[dict(id=uid, deadline=None, description=None)]).status_code, 200)
+        saved = client.get(url + "/" + uid).json()
+        self.assertIsNone(saved["description"])
+        self.assertIsNone(saved["deadline"])
+        self.assertEqual(saved["title"], "Start")
+        self.assertEqual(client.request("DELETE", url, json={"ids": [uid, str(uuid4())]}).status_code, 404)
+        self.assertEqual(client.get(url + "/" + uid).status_code, 200)
+        self.assertEqual(client.request("DELETE", url, json={"ids": [uid]}).status_code, 200)
+
+    def test_batches(self):
+        for field, tool, extra in [
+            ("tasks", agent.create_tasks, {}),
+            ("projects", agent.create_projects, {"sdlcModel": "spiral"}),
+            ("agendas", agent.create_agendas, {"description": "goal", "timePeriod": "weekly"}),
+            ("timeSlots", agent.create_time_slots, {"timeFrom": "12:00", "timeTo": "13:00"}),
+        ]:
+            with self.subTest(field=field):
+                def create(*titles):
+                    args = {field: [dict(title=t, **extra) for t in titles], "prompt_id": str(uuid4())}
+                    return json.loads(asyncio.run(agent.create_unique(tool, args)))
+                create("Review notes")
+                result = create("Review", "Cooking", "review notes", "Cooking")
+                self.assertEqual([r["title"] for r in result["created"]], ["Review", "Cooking"])
+                self.assertEqual(len(result["skipped"]), 2)
+
+    def test_brain(self):
+        brain.create_brain_folder.invoke({"path": "Test"})
+        self.assertIn("Test", brain.list_brain.invoke({}))
+        for path in ("../outside", "index.md", "C:/outside", "a:stream"):
+            with self.assertRaises(ValueError):
+                brain.update_brain_file.invoke({"file_path": path, "data": "test"})
+
+    def test_cursor(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(log, "LOG_FILE_PATH", Path(tmp)):
+            path = Path(tmp) / "2026-01-01.jsonl"
+            line = '{"tool_name":"get_tasks"}\n'
+            path.write_text(line * 2)
+            first, state = log.get_log_data()
+            self.assertEqual(len(first), 2)
+            self.assertEqual(log.get_log_data()[0], first)
+            log.acknowledge(state)
+            self.assertFalse(log.get_log_data()[0])
+            (Path(tmp) / "2026-01-03.jsonl").write_text(line * 6)
+            batch, state = log.get_log_data()
+            self.assertEqual(len(batch), 5)
+            log.acknowledge(state)
+            self.assertEqual(len(log.get_log_data()[0]), 1)
+
+    def test_point_ownership(self):
+        tasks = client.post("/api/tasks", json={"tasks": [
+            {"title": "Parent", "points": [{"title": "First", "description": "child"}]},
+            {"title": "Other"},
+        ]}).json()
+        child = tasks[0]["points"][0]["id"]
+        url = f"/api/tasks/{tasks[1]['id']}/points"
+        self.assertEqual(client.patch(url, json=[{"id": child, "title": "oops"}]).status_code, 404)
+        self.assertEqual(client.request("DELETE", url, json={"ids": [child]}).status_code, 404)
+        url = f"/api/tasks/{tasks[0]['id']}/points"
+        self.assertEqual(client.patch(url, json=[{"id": child, "title": "OK"}]).status_code, 200)
+        self.assertEqual(client.get(url).json()[0]["title"], "OK")
+
+    def test_worker_retry(self):
+        from unittest.mock import AsyncMock
+        from types import SimpleNamespace
+
+        failed = AsyncMock(side_effect=RuntimeError("provider unavailable"))
+        graph = SimpleNamespace(agent=SimpleNamespace(ainvoke=failed))
+        with patch.dict(sys.modules, {"background.graph": graph}), (
+            patch.object(worker, "get_log_data", return_value=([{"log_id": "1"}], {"last_offset": 1}))
+        ), patch.object(worker, "acknowledge") as ack:
+            with self.assertRaises(RuntimeError):
+                asyncio.run(worker.process_batch())
+            ack.assert_not_called()
+            graph.agent.ainvoke = AsyncMock()
+            asyncio.run(worker.process_batch())
+            ack.assert_called_once_with({"last_offset": 1})
+
+    def test_brain_files(self):
+        brain.create_brain_folder.invoke({"path": "Notes"})
+        path = "Notes/one.md"
+        brain.create_brain_file.invoke({"path": path, "header": "Hello"})
+        brain.update_brain_file.invoke({"file_path": path, "data": "Updated"})
+        self.assertEqual(brain.get_brain_file.invoke({"file_path": path}), "Updated")
+        dest = "Notes/two.md"
+        brain.move_brain_file.invoke({"source": path, "destination": dest})
+        self.assertIn("two.md", brain.list_brain.invoke({"folder": "Notes"}))
+        brain.delete_brain_file.invoke({"file_path": dest})
+        self.assertEqual(brain.list_brain.invoke({"folder": "Notes"}), "")
+
+
+class MemoryTests(unittest.TestCase):
+    def test_checkpoint_reopen_summary_and_delete(self):
+        from langchain_core.messages import AIMessage
+        from unittest.mock import Mock
+        model = Mock()
+        model.invoke.side_effect = lambda messages: AIMessage(content="noted")
+        pid = str(uuid4())
+        with patch.object(agent, "get_llm", return_value=model), patch(
+            "syfu.api.routers.chat.get_llm", return_value=model
+        ):
+            for i in range(8):
+                result = client.post("/api/chat", json={"prompt_id":pid,"message":f"turn {i}"})
+                self.assertEqual(result.json()["reply"], "noted")
+            prompt = model.invoke.call_args.args[0]
+            self.assertIn("turn 0", prompt[0].content)
+            self.assertLessEqual(len(prompt), 13)
+            client.post("/api/chat", json={"message":"different thread"})
+            self.assertEqual(len(model.invoke.call_args.args[0]), 2)
+            self.assertEqual(client.delete("/api/chat/"+pid).status_code, 200)
+            client.post("/api/chat", json={"prompt_id":pid,"message":"fresh"})
+            self.assertEqual(len(model.invoke.call_args.args[0]), 2)
+
+    def test_recall_and_markdown(self):
+        from syfu import memory
+        url = "/api/memory"
+        data = {"title":"Violet", "body":"Violet project launch date"}
+        self.assertEqual(client.post(url,json=data).status_code,200)
+        self.assertEqual(client.post(url,json=data).status_code,409)
+        self.assertIn(data["body"],memory.recall("Violet"))
+        rows = client.get(url).json()["notes"]
+        key = next(n["id"] for n in rows if n["title"]=="Violet")
+        self.assertEqual(client.put(url+"/"+key,json=dict(data,body="Updated date")).status_code,200)
+        self.assertIn("Updated date",memory.recall("Violet"))
+        client.delete(url+"/"+key)
+        self.assertNotIn("Updated date",memory.recall("Violet"))
+        for n in rows:
+            if n["title"].startswith("context/"):
+                path=url+"/"+n["id"]
+                client.put(path,json=dict(data,body="Remember this"))
+                self.assertIn("Remember this",memory.recall("unrelated"))
+                client.delete(path)
+                self.assertNotIn("Remember this",memory.recall("unrelated"))
+
+    def test_scheduler_replay(self):
+        from syfu import memory
+        from syfu.utils.file_handling import create_tool_log
+        for _ in range(2):
+            create_tool_log("conversation","Unique phrase","Example",str(uuid4()))
+        url="/api/memory/sync?enabled=true"
+        rows=client.post(url).json()["notes"]
+        matches=[n for n in rows if n["title"]=="Unique phrase"]
+        self.assertEqual(len(matches),1)
+        client.delete("/api/memory/"+matches[0]["id"])
+        create_tool_log("conversation","Unique phrase","Example",str(uuid4()))
+        rows=client.post(url).json()["notes"]
+        self.assertFalse(any(n["title"]=="Unique phrase" for n in rows))
+        client.post("/api/memory/sync?enabled=false")
+
+
+    def test_scheduled_retry_and_pause(self):
+        from syfu import memory
+        from unittest.mock import AsyncMock
+        import sqlite3
+        from contextlib import closing
+
+        client.post("/api/memory/sync?enabled=true")
+        with closing(sqlite3.connect(memory.STORE)) as con:
+            before = con.execute("SELECT cursor FROM progress").fetchone()
+            with patch.object(memory, "get_log_data", side_effect=OSError("retry")):
+                with self.assertRaises(OSError):
+                    memory.process()
+            self.assertEqual(before, con.execute("SELECT cursor FROM progress").fetchone())
+        with patch.object(memory, "process") as process, patch.object(
+            memory.asyncio, "sleep", new=AsyncMock(side_effect=asyncio.CancelledError)
+        ) as sleep:
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(memory.schedule())
+            process.assert_called_once()
+            sleep.assert_awaited_once_with(60)
+        client.post("/api/memory/sync?enabled=false")
+        with patch.object(memory, "get_log_data") as read:
+            memory.process()
+            read.assert_not_called()
+
+    def test_markdown_passage_in_prompt(self):
+        from langchain_core.messages import AIMessage
+        from unittest.mock import Mock
+        path = brain.BRAIN_DIR / "Launch.md"
+        path.write_text("intro " * 250 + "Neptune release on Friday", encoding="utf-8")
+        model = Mock()
+        model.invoke.return_value = AIMessage(content="ok")
+        with patch.object(agent, "get_llm", return_value=model):
+            asyncio.run(agent.run_agent("When is Neptune due?", str(uuid4())))
+        self.assertIn("release on Friday", model.invoke.call_args.args[0][0].content)
+        note = next(n for n in client.get("/api/memory").json()["notes"]
+                    if n["title"] == "brain/Launch.md")
+        self.assertEqual(client.delete("/api/memory/" + note["id"]).status_code, 200)
+        self.assertFalse(path.exists())
+
+
+class AutomationTests(unittest.TestCase):
+    def tearDown(self):
+        from syfu.models.task import Task
+        from syfu.models.timetable import TimeTable
+        from sqlalchemy import delete
+        with database.db.begin() as conn:
+            conn.execute(delete(TimeTable))
+            conn.execute(delete(Task))
+
+    def test_migration(self):
+        legacy = create_engine("sqlite://")
+        with legacy.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE task (id INTEGER PRIMARY KEY, title TEXT)")
+            conn.exec_driver_sql("INSERT INTO task VALUES (1, 'Existing')")
+        with patch.object(database, "db", legacy):
+            database.init_db()
+            database.init_db()
+        with legacy.connect() as conn:
+            row = conn.exec_driver_sql("SELECT title, minutes, recurrence FROM task").one()
+            self.assertEqual(tuple(row), ("Existing", 30, "none"))
+        legacy.dispose()
+
+    def create(self, *tasks):
+        result = client.post("/api/tasks", json={"tasks": list(tasks)})
+        self.assertEqual(result.status_code, 201, result.text)
+        return result.json()
+
+    def test_plan_and_report(self):
+        day = "2096-02-01"
+        tasks = self.create(
+            dict(title="Important", minutes=30, priority="important"),
+            dict(title="Urgent", minutes=20, deadline=day+"T09:25"),
+            dict(title="Impossible", minutes=60, deadline=day+"T09:10"),
+            dict(title="Future", assocDate="2096-02-02T15:00"),
+        )
+        table = client.post("/api/timetables", json={"timetables":[{
+            "dayStartTime":day+"T09:00", "dayEndTime":day+"T10:30",
+            "slots":[{"title":"Busy","timeFrom":"09:25","timeTo":"10:00"}],
+        }]}).json()[0]
+        url = "/api/automation/plan"
+        request = dict(day=day, start="08:00", end="17:00")
+        result = client.post(url,json=request).json()
+        blocks = result["planned"]
+        self.assertEqual([(b["title"],b["start"]) for b in blocks],
+                         [("Urgent","09:00:00"),("Important","10:00:00")])
+        self.assertTrue(any("Impossible" in s for s in result["skipped"]))
+        self.assertEqual(len(client.get("/api/timetables/"+table["id"]+"/slots").json()),1)
+        request["accept"] = blocks
+        self.assertEqual(client.post(url,json=request).status_code,200)
+        self.assertEqual(client.post(url,json=request).status_code,409)
+        report = client.get("/api/automation/week?day="+day).json()
+        self.assertEqual(sum(d["minutes"] for d in report["days"]),85)
+        self.assertEqual(len(report["due"]),2)
+
+    def test_repeat_and_alerts(self):
+        from datetime import date
+        row = self.create(dict(title="Review cycle",deadline="2020-01-01T10:00",
+                               reminder=15,recurrence="weekly",minutes=25,
+                               points=[{"title":"Child","description":"Step"}]))[0]
+        self.assertIn(row["id"],[a["id"] for a in client.get("/api/automation/alerts").json()])
+        for status in [True, True, False, True]:
+            result=client.patch("/api/tasks/"+row["id"]+"/complete",json={"completed":status})
+            self.assertEqual(result.status_code,200)
+        matches=[t for t in client.get("/api/tasks").json() if t["title"]=="Review cycle"]
+        self.assertEqual(len(matches),2)
+        successor=next(t for t in matches if not t["completed"])
+        self.assertEqual(successor["minutes"],25)
+        self.assertEqual(successor["points"][0]["title"],"Child")
+        self.assertNotIn(row["id"],[a["id"] for a in client.get("/api/automation/alerts").json()])
+        report=client.get("/api/automation/week?day="+date.today().isoformat()).json()
+        self.assertIn("Review cycle",report["finished"])
+
+    def test_monthly(self):
+        row=self.create(dict(title="Monthly",deadline="2099-01-31T10:00",recurrence="monthly"))[0]
+        for expected in ("2099-02-28","2099-03-31"):
+            result=client.patch("/api/tasks",json=[{"id":row["id"],"completed":True}])
+            self.assertEqual(result.status_code,200)
+            row=next(t for t in client.get("/api/tasks").json()
+                     if t["title"]=="Monthly" and not t["completed"])
+            self.assertTrue(row["deadline"].startswith(expected))
+
+    def test_research(self):
+        project=client.post("/api/projects",json={"projects":[dict(title="Labs",sdlcModel="spiral")]}).json()[0]
+        url="/api/automation/research"
+        result=client.post(url,json=dict(project_id=project["id"],title="Topic",body="Source"))
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(client.get(url+"/"+project["id"]).json()[0]["body"],"Source")
+        client.request("DELETE","/api/projects",json={"ids":[project["id"]]})
+        self.assertEqual(client.get(url+"/"+project["id"]).json(),[])
+
+    def test_invalid_automation(self):
+        for key,value in [("minutes",0),("recurrence","hourly"),("reminder",5)]:
+            data={"title":"Invalid",key:value}
+            self.assertEqual(client.post("/api/tasks",json={"tasks":[data]}).status_code,422)
+
+
+    def test_priority_and_revalidation(self):
+        self.create(dict(title="Low", priority="chill"),
+                    dict(title="High", priority="important"))
+        data = dict(day="2090-01-02", start="10:00", end="10:30")
+        url = "/api/automation/plan"
+        data["accept"] = client.post(url, json=data).json()["planned"]
+        self.assertEqual([row["title"] for row in data["accept"]], ["High"])
+        client.post("/api/timetables", json={"timetables":[{
+            "dayStartTime":"2090-01-02T10:00", "dayEndTime":"2090-01-02T10:30",
+            "slots":[{"title":"Meeting","timeFrom":"10:00","timeTo":"10:30"}],
+        }]})
+        self.assertEqual(client.post(url, json=data).status_code, 409)
+        self.assertEqual([s["title"] for s in client.get("/api/time-slots").json()], ["Meeting"])
+
+    def test_repeat_rollback(self):
+        row = self.create(dict(title="Habit", recurrence="daily"))[0]
+        result = client.patch("/api/tasks", json=[
+            dict(id=row["id"], completed=True), dict(id=str(uuid4()), completed=True)
+        ])
+        self.assertEqual(result.status_code, 404)
+        self.assertEqual(client.get("/api/tasks").json(), [row])
+
+
+    def test_concurrent_logs(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from syfu.utils import file_handling
+        with tempfile.TemporaryDirectory() as tmp, patch.object(file_handling, "LOG_LOCATION", Path(tmp)):
+            with ThreadPoolExecutor(8) as pool:
+                list(pool.map(lambda n: file_handling.create_tool_log(
+                    "update_tasks", n, "x" * 10000, "test"), range(50)))
+            values = [json.loads(line)["input"] for path in Path(tmp).glob("*.jsonl")
+                      for line in path.read_text().splitlines()]
+            self.assertEqual(sorted(values), list(range(50)))
+
+
+class DistributionTests(unittest.TestCase):
+    def test_credentials(self):
+        from syfu import provider
+        from unittest.mock import Mock
+        saved = {}
+        vault = Mock()
+        vault.set_password.side_effect = lambda app, user, key: saved.update({user:key})
+        vault.get_password.side_effect = lambda app, user: saved.get(user)
+        vault.delete_password.side_effect = lambda app, user: saved.pop(user)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            "os.environ", SYFU_HOME=temp
+        ), patch.object(provider, "CONFIG", Path(temp)/"model.txt"), patch.object(
+            provider, "vault", return_value=vault
+        ):
+            status = provider.configure(provider.Settings(key="synthetic-key",model="gemini-test"))
+            self.assertTrue(status["saved"])
+            self.assertNotIn("synthetic-key", str(status))
+            self.assertEqual(provider.read_key(), "synthetic-key")
+            self.assertEqual(provider.CONFIG.read_text(), "gemini-test")
+            self.assertFalse(provider.clear()["saved"])
+            vault.set_password.side_effect = RuntimeError("secret")
+            with self.assertRaisesRegex(Exception, "credential store"):
+                provider.configure(provider.Settings(key="secret"))
+
+    def test_reject_bad_backup(self):
+        from syfu.backup import restore
+        from zipfile import ZipFile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "workspace"
+            root.mkdir()
+            marker = root / "untouched"
+            marker.write_text("ok")
+            archive = root.parent / "bad.zip"
+            for bad in ["../invalid", "brain/../outside.md", "invalid.exe"]:
+                with ZipFile(archive, "w") as out:
+                    out.writestr("format.json",'{"version":1}')
+                    out.writestr(bad, "test")
+                with self.assertRaises(ValueError):
+                    restore(root,archive)
+                self.assertEqual(marker.read_text(), "ok")
+
+    def test_version_guard_and_snapshot(self):
+        from sqlalchemy import text
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"old.db"
+            engine=create_engine("sqlite:///"+str(path))
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text("CREATE TABLE task (id INTEGER, title TEXT)"))
+                with patch.object(database,"db",engine):
+                    database.init_db()
+                    self.assertTrue((path.parent/"migration-backups/before-v1.db").is_file())
+                    with engine.begin() as conn:
+                        conn.exec_driver_sql("PRAGMA user_version=999")
+                    with self.assertRaises(RuntimeError):
+                        database.init_db()
+            finally:
+                engine.dispose()

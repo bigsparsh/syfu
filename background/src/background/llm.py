@@ -4,9 +4,9 @@ from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import GoogleRateLimitError
 
-from src.background.prompts import system_prompt
-from src.background.tools.brain import *
-from src.background.tools.context import *
+from background.prompts import system_prompt
+from background.tools.brain import *
+from background.tools.context import *
 
 load_dotenv()
 

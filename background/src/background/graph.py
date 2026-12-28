@@ -3,9 +3,9 @@ import uuid
 from langchain.messages import AnyMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import Annotated, TypedDict
-from src.background.prompts import system_prompt
+from background.prompts import system_prompt
 import inspect
-from src.background.llm import llm, tos
+from background.llm import llm, tos
 import operator
 
 class MessageState(TypedDict):
@@ -47,7 +47,9 @@ async def tool_node(state: dict):
     for tool_call in state["messages"][-1].tool_calls:
         call = tos[tool_call["name"]]
         ivk = await _execute_tool(call, tool_call["args"])
-        msg = ToolMessage(content=ivk, tool_call_id=tool_call["id"])
+        if isinstance(ivk, str) and ivk.startswith("Error:"):
+            raise RuntimeError(ivk)
+        msg = ToolMessage(content=str(ivk), tool_call_id=tool_call["id"])
         print(f"[tool_node][{tool_call['name']}]", msg)
         res.append(msg)
         print()

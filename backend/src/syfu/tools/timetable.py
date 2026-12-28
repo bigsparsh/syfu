@@ -163,7 +163,8 @@ def delete_timetables(ids: list[str], prompt_id: str) -> str:
         return f"Error occured: {err}"
 
     with Session(db) as session:
-        session.execute(delete(TimeTable).where(TimeTable.id.in_(uuids)))
+        if session.execute(delete(TimeTable).where(TimeTable.id.in_(uuids))).rowcount != len(set(uuids)):
+            return "Error: record not found"
         session.commit()
         res = f"Successfully deleted timetable entries with IDs {ids}"
         create_tool_log("delete_timetables", json.dumps(ids), res, prompt_id)
@@ -376,7 +377,8 @@ def delete_time_slots(ids: list[str], prompt_id: str) -> str:
         return f"Error occured: {err}"
 
     with Session(db) as session:
-        session.execute(delete(TimeSlot).where(TimeSlot.id.in_(uuids)))
+        if session.execute(delete(TimeSlot).where(TimeSlot.id.in_(uuids))).rowcount != len(set(uuids)):
+            return "Error: record not found"
         session.commit()
         res = f"Successfully deleted time slots with IDs {ids}"
         create_tool_log("delete_time_slots", json.dumps(ids), res, prompt_id)
@@ -419,7 +421,7 @@ def update_time_slots(timeSlots: list[UpdateTimeSlotSchema], prompt_id: str) -> 
             if slot is None:
                 return f"Error: time slot with id {data.get('id')} not found"
             for key, value in data.items():
-                if key == "id" or value is None:
+                if key == "id" or (value is None and key not in {"description", "table_id"}):
                     continue
                 setattr(slot, key, value)
             if task_ids is not None:

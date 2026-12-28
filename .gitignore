@@ -1,3 +1,19 @@
 docs/
+.package/
+release/
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+.langgraph_api/
+*.db
+*.db-*
+migration-backups/
+*.sqlite3
+backend/test/Chroma/
+background/logs.txt
+.sync_state.json
+*:Zone.Identifier
 # Playwright CLI output (may contain credentials)
 .playwright-cli/

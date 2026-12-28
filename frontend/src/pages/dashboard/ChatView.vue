@@ -29,7 +29,9 @@
             {{ threads.length }}
           </span>
         </button>
-        <span class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500">
+        <span
+          class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500"
+        >
           <span class="w-1.5 h-1.5 bg-white inline-block"></span> online
         </span>
       </div>
@@ -57,15 +59,17 @@
           <div v-for="t in sortedThreads" :key="t.id" class="flex items-stretch">
             <button
               class="flex-1 min-w-0 px-3 py-2.5 text-left border-l-2 transition-colors disabled:opacity-50"
-              :class="t.id === activeId
-                ? 'bg-white/10 border-white'
-                : 'border-transparent hover:bg-white/5'"
+              :class="
+                t.id === activeId ? 'bg-white/10 border-white' : 'border-transparent hover:bg-white/5'
+              "
               :disabled="sending"
               @click="selectThread(t.id)"
             >
               <span class="flex items-baseline gap-2">
                 <span class="truncate text-[11px] font-semibold text-white">{{ t.title }}</span>
-                <span class="ml-auto shrink-0 text-[9px] text-zinc-500 tabular-nums">{{ when(t.updatedAt) }}</span>
+                <span class="ml-auto shrink-0 text-[9px] text-zinc-500 tabular-nums">{{
+                  when(t.updatedAt)
+                }}</span>
               </span>
               <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
             </button>
@@ -100,6 +104,24 @@
         :transition="{ duration: 0.25 }"
       >
         <MarkdownBody :content="m.text" />
+        <div class="planner mt-2" v-if="m.from === 'ai' && m.text && m.text !== GREETING && !sending">
+          <ActionForm
+            label="Save to project"
+            @open="prepareResearch"
+            :action="() => saveResearch(m.text)"
+            @saved="savedId = m.id"
+          >
+            <label
+              >Project<select aria-label="Project" required v-model="project">
+                <option value="">Choose a project</option>
+                <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.title }}</option>
+              </select></label
+            >
+            <label>Research title<input required maxlength="100" v-model.trim="researchTitle" /></label>
+            <p>{{ projectStatus }}</p>
+          </ActionForm>
+          <span v-if="savedId === m.id" role="status"> Saved to project</span>
+        </div>
       </div>
 
       <!-- transient tool / thinking status -->
@@ -141,9 +163,11 @@
         <button
           type="button"
           class="ml-1 h-6 px-2 border text-[9px] font-bold uppercase tracking-wider transition-colors disabled:opacity-30"
-          :class="previewing
-            ? 'border-white bg-white text-black'
-            : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'"
+          :class="
+            previewing
+              ? 'border-white bg-white text-black'
+              : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+          "
           :disabled="sending"
           @click="togglePreview"
         >
@@ -192,7 +216,33 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '../../components/Icon.vue'
+import ActionForm from './ActionForm.vue'
+import { automation } from '../../lib/automation'
+import { listProjects, type Project } from '../../lib/projectsApi'
+const projects = ref<Project[]>([])
+const project = ref(''),
+  researchTitle = ref(''),
+  projectStatus = ref('')
+const savedId = ref<number | string>()
+async function prepareResearch() {
+  project.value = ''
+  researchTitle.value = ''
+  projectStatus.value = 'Loading…'
+  projects.value = []
+  try {
+    projects.value = await listProjects()
+    projectStatus.value = projects.value.length
+      ? 'The full reply will be saved.'
+      : 'Create a project first.'
+  } catch (e) {
+    projectStatus.value = String(e)
+  }
+}
+function saveResearch(body: string) {
+  return automation('research', 'POST', { project_id: project.value, title: researchTitle.value, body })
+}
 import MarkdownBody from '../../components/MarkdownBody.vue'
+import { invalidate } from '../../lib/workspace'
 import { streamChat } from '../../lib/chatApi'
 
 interface Message {
@@ -239,19 +289,14 @@ function makeThread(): ChatThread {
 function isMessage(value: unknown): value is Message {
   if (!value || typeof value !== 'object') return false
   const message = value as Record<string, unknown>
-  return (
-    typeof message.text === 'string' &&
-    (message.from === 'me' || message.from === 'ai')
-  )
+  return typeof message.text === 'string' && (message.from === 'me' || message.from === 'ai')
 }
 
 function isThread(value: unknown): value is ChatThread {
   if (!value || typeof value !== 'object') return false
   const thread = value as Record<string, unknown>
   return (
-    typeof thread.id === 'string' &&
-    Array.isArray(thread.messages) &&
-    thread.messages.every(isMessage)
+    typeof thread.id === 'string' && Array.isArray(thread.messages) && thread.messages.every(isMessage)
   )
 }
 
@@ -274,10 +319,7 @@ function loadSaved(): { threads: ChatThread[]; activeId: string | null } {
     }
 
     const storedActive = localStorage.getItem(ACTIVE_KEY)
-    const activeId =
-      threads.find((thread) => thread.id === storedActive)?.id ??
-      threads[0]?.id ??
-      null
+    const activeId = threads.find((thread) => thread.id === storedActive)?.id ?? threads[0]?.id ?? null
 
     return { threads, activeId }
   } catch {
@@ -296,19 +338,12 @@ if (!threads.value.length) {
 }
 
 nextId =
-  Math.max(
-    0,
-    ...threads.value.flatMap((thread) => thread.messages.map((message) => message.id)),
-  ) + 1
+  Math.max(0, ...threads.value.flatMap((thread) => thread.messages.map((message) => message.id))) + 1
 
-const activeThread = computed(
-  () => threads.value.find((thread) => thread.id === activeId.value) ?? null,
-)
+const activeThread = computed(() => threads.value.find((thread) => thread.id === activeId.value) ?? null)
 const messages = computed(() => activeThread.value?.messages ?? [])
 const promptId = computed(() => activeThread.value?.promptId ?? null)
-const sortedThreads = computed(() =>
-  [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt),
-)
+const sortedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
 
 const draft = ref('')
 const sending = ref(false)
@@ -383,9 +418,19 @@ function prefixLines(prefix: string, placeholder = 'item') {
 }
 
 const mdActions = [
-  { label: 'B', title: 'Bold', class: 'font-bold', run: () => replaceSelection('**', '**', 'bold text') },
+  {
+    label: 'B',
+    title: 'Bold',
+    class: 'font-bold',
+    run: () => replaceSelection('**', '**', 'bold text'),
+  },
   { label: 'I', title: 'Italic', class: 'italic', run: () => replaceSelection('_', '_', 'italic text') },
-  { label: '</>', title: 'Inline code', class: 'font-mono', run: () => replaceSelection('`', '`', 'code') },
+  {
+    label: '</>',
+    title: 'Inline code',
+    class: 'font-mono',
+    run: () => replaceSelection('`', '`', 'code'),
+  },
   { label: 'H2', title: 'Heading', class: 'font-bold', run: () => prefixLines('## ', 'Heading') },
   { label: '•', title: 'Bullet list', class: '', run: () => prefixLines('- ', 'item') },
   { label: '1.', title: 'Numbered list', class: '', run: () => prefixLines('1. ', 'item') },
@@ -492,9 +537,25 @@ function selectThread(id: string) {
   })
 }
 
-function removeThread(id: string) {
+async function removeThread(id: string) {
   if (sending.value) return
 
+  const pid = threads.value.find((t) => t.id === id)?.promptId
+  if (
+    !window.confirm(
+      'Delete this chat and its saved conversation? Separate memories and logs will remain.',
+    )
+  )
+    return
+  if (pid) {
+    try {
+      const response = await fetch('/api/chat/' + encodeURIComponent(pid), { method: 'DELETE' })
+      if (!response.ok) throw Error()
+    } catch {
+      error.value = 'Could not delete the saved conversation. Please retry.'
+      return
+    }
+  }
   threads.value = threads.value.filter((thread) => thread.id !== id)
 
   if (activeId.value === id) {
@@ -587,6 +648,7 @@ async function send() {
       thread.messages = thread.messages.filter((message) => message !== reply)
     }
   } finally {
+    invalidate()
     thread.updatedAt = Date.now()
     sending.value = false
     status.value = ''

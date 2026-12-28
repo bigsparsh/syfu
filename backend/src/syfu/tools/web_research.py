@@ -1,6 +1,5 @@
 from langchain_core.tools import tool
 import json
-from crawl4ai import AsyncWebCrawler
 import asyncio
 from ddgs import DDGS
 from fake_useragent import UserAgent
@@ -36,6 +35,8 @@ async def deep_search(links: list[str], prompt_id: str):
     """
 
     print("[tool-invoke][deep_search]")
+    from crawl4ai import AsyncWebCrawler
+
     out = []
     async with AsyncWebCrawler() as crawler:
         for link in links:

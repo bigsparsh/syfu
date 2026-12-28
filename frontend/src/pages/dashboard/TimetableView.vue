@@ -1,87 +1,121 @@
 <template>
-  <div class="h-full w-full flex flex-col bg-neutral-950 border border-white/15 min-h-0">
-    <!-- Toolbar -->
-    <div class="h-12 flex items-center gap-3 px-3 border-b border-white/15 shrink-0">
-      <Icon name="timetable" :size="15" class="text-white" />
-      <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Timetable</h2>
-      <span class="text-[10px] text-zinc-500 tabular-nums">{{ timetables.length }}</span>
-
-      <div class="ml-auto flex items-center gap-2 shrink-0">
-        <template v-if="timetables.length">
-          <label class="hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500">view</label>
-          <select
-            v-model="selectedId"
-            class="h-8 max-w-[15rem] sm:max-w-[22rem] px-2 bg-neutral-900 border border-white/20 text-white text-[10px] outline-none"
-          >
-            <option v-for="day in timetables" :key="day.id" :value="day.id">
-              {{ timetableLabel(day) }}
-            </option>
-          </select>
-        </template>
-        <button
-          class="w-8 h-8 flex items-center justify-center border border-white/15 text-white disabled:opacity-40"
-          title="Refresh"
-          :disabled="loading"
-          @click="load"
-        >
-          <Icon name="refresh" :size="14" :class="loading ? 'animate-spin' : ''" />
-        </button>
-      </div>
-    </div>
-
-    <!-- Loading -->
-    <div v-if="loading" class="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-500">
-      <Icon name="timetable" :size="28" class="animate-pulse" />
-      <p class="text-[11px] uppercase tracking-widest">Loading timetable…</p>
-    </div>
-
-    <!-- Error -->
-    <div v-else-if="error" class="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-      <div class="px-3 py-2 border border-white/15 bg-neutral-900 text-[11px] text-zinc-300 max-w-lg">
-        <span class="font-bold text-white uppercase tracking-wider text-[10px] mr-2">API unreachable</span>
-        {{ error }} — start the backend and refresh.
-      </div>
-      <button class="px-3 h-8 text-[10px] font-bold uppercase tracking-wider bg-white text-black" @click="load">
-        Retry
-      </button>
-    </div>
-
-    <!-- Empty -->
-    <div v-else-if="!hasContent" class="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center text-zinc-500">
-      <Icon name="timetable" :size="30" />
-      <p class="text-[13px] text-zinc-300">No timetable yet.</p>
-      <p class="max-w-sm text-[11px] leading-relaxed text-zinc-500">
-        Ask the assistant to create a timetable day or time slots, then refresh this view.
-      </p>
-    </div>
-
-    <!-- Chart -->
-    <template v-else>
-      <div
-        v-if="!timetables.length"
-        class="px-4 py-2 border-b border-white/10 text-[10px] text-zinc-400 shrink-0"
+  <section class="planner flex flex-col gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <select aria-label="View day" v-model="selectedId">
+        <option value="">Unassigned slots</option>
+        <option v-for="day in timetables" :key="day.id" :value="day.id">
+          {{ timetableLabel(day) }}
+        </option>
+      </select>
+      <ActionForm
+        v-for="day in [null, ...(selectedTimetable ? [selectedTimetable] : [])]"
+        :key="day?.id || 'new'"
+        :label="day ? 'Edit day' : 'New day'"
+        @open="startDay(day)"
+        :action="() => saveDay(day)"
+        @saved="load"
       >
-        No timetable days yet — showing the shared time slots.
+        <label>Date<input type="date" required v-model="date" /></label>
+        <label>Start<input type="time" required v-model="start" /></label>
+        <label>End<input type="time" required v-model="end" /></label>
+      </ActionForm>
+      <ActionForm
+        v-if="selectedTimetable"
+        label="Delete day"
+        remove
+        :action="() => deleteTimetables([selectedId])"
+        @saved="load"
+        >Delete {{ timetableLabel(selectedTimetable) }} and all {{ visible.length }} slots?</ActionForm
+      >
+      <button class="act" @click="load">Refresh</button>
+    </div>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-else-if="loading">Loading…</p>
+    <div v-if="rows.length" class="h-64 shrink-0 overflow-auto">
+      <TimetableGantt :rows="rows" :show-now="showNow" class="h-full" />
+    </div>
+    <div class="panel overflow-auto shrink-0 lg:shrink">
+      <div v-for="slot in [undefined, ...visible]" :key="slot?.id || 'new'" class="line">
+        <div class="grow min-w-0 break-words">
+          <h2>
+            {{
+              slot
+                ? slot.timeFrom.slice(0, 5) + ' – ' + slot.timeTo.slice(0, 5)
+                : 'Time slots · ' + visible.length
+            }}
+          </h2>
+          <strong>{{ slot?.title }}</strong>
+          <p>{{ slot?.description }}</p>
+          <p v-if="slot">
+            {{
+              tasks
+                .filter((t) => slot.task_ids.includes(t.id))
+                .map((t) => t.title)
+                .join(', ')
+            }}
+          </p>
+        </div>
+        <ActionForm
+          :label="slot ? 'Edit slot' : 'New slot'"
+          @open="startSlot(slot)"
+          :action="() => saveSlot(slot)"
+          @saved="load"
+        >
+          <label>Title<input required maxlength="40" v-model.trim="draft.title" /></label>
+          <label>Description<textarea maxlength="250" v-model="draft.description" /></label>
+          <label
+            >Day<select v-model="draft.table_id">
+              <option :value="null">Unassigned</option>
+              <option v-for="day in timetables" :key="day.id" :value="day.id">
+                {{ timetableLabel(day) }}
+              </option>
+            </select></label
+          >
+          <label>From<input type="time" required v-model="draft.timeFrom" /></label>
+          <label>To<input type="time" required v-model="draft.timeTo" /></label>
+          <div class="max-h-36 overflow-auto">
+            <h2>Linked tasks</h2>
+            <label v-for="task in tasks" :key="task.id"
+              ><input type="checkbox" :value="task.id" v-model="draft.task_ids" />
+              {{ task.title }}</label
+            >
+          </div>
+        </ActionForm>
+        <ActionForm
+          v-if="slot"
+          label="Delete slot"
+          remove
+          :action="() => deleteTimeSlots([slot!.id])"
+          @saved="load"
+          >Delete {{ slot.title }}?</ActionForm
+        >
       </div>
-      <TimetableGantt :rows="rows" :show-now="showNow" class="flex-1 min-h-0" />
-    </template>
-  </div>
+    </div>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import Icon from '../../components/Icon.vue'
+import { useWorkspace } from '../../lib/workspace'
+import ActionForm from './ActionForm.vue'
+
+import { computed, ref } from 'vue'
+import { preferences, today } from '../../lib/workspace'
+import { listTasks, type Task } from '../../lib/tasksApi'
 import {
-  listTimeSlots,
-  listTimetables,
-  type TimeSlot,
-  type TimetableDay,
+  createTimetables,
+  updateTimetables,
+  deleteTimetables,
+  createTimeSlots,
+  updateTimeSlots,
+  deleteTimeSlots,
+  type TimeSlotDraft,
 } from '../../lib/timetableApi'
+import { listTimeSlots, listTimetables, type TimeSlot, type TimetableDay } from '../../lib/timetableApi'
 import TimetableGantt, { type GanttRow } from './TimetableGantt.vue'
 
 const timetables = ref<TimetableDay[]>([])
 const slots = ref<TimeSlot[]>([])
-const selectedId = ref('')
+const selectedId = ref('initial')
 const loading = ref(true)
 const error = ref<string | null>(null)
 
@@ -124,7 +158,43 @@ function timetableLabel(day: TimetableDay): string {
   return `${formatDay(day.dayStartTime)} · ${timeFromIso(day.dayStartTime)} – ${timeFromIso(day.dayEndTime)}`
 }
 
-const hasContent = computed(() => !!selectedTimetable.value || slots.value.length > 0)
+const visible = computed(() => slots.value.filter((slot) => (slot.table_id ?? '') === selectedId.value))
+const tasks = ref<Task[]>([])
+const date = ref(''),
+  start = ref(''),
+  end = ref('')
+const draft = ref<TimeSlotDraft>({ title: '', timeFrom: '', timeTo: '', task_ids: [] })
+function startDay(day: TimetableDay | null) {
+  date.value = day?.dayStartTime.slice(0, 10) ?? today()
+  start.value = day?.dayStartTime.slice(11, 16) ?? preferences.start
+  end.value = day?.dayEndTime.slice(11, 16) ?? preferences.end
+}
+async function saveDay(day: TimetableDay | null) {
+  if (start.value >= end.value) throw Error('End must be later than start.')
+  const data = { dayStartTime: date.value + 'T' + start.value, dayEndTime: date.value + 'T' + end.value }
+  if (day) await updateTimetables([{ id: day.id, ...data }])
+  else selectedId.value = (await createTimetables([data]))[0]!.id
+}
+function startSlot(slot?: TimeSlot) {
+  draft.value = {
+    title: slot?.title ?? '',
+    description: slot?.description ?? '',
+    table_id: selectedTimetable.value?.id ?? null,
+    timeFrom:
+      slot?.timeFrom.slice(0, 5) ??
+      selectedTimetable.value?.dayStartTime.slice(11, 16) ??
+      preferences.start,
+    timeTo: slot?.timeTo.slice(0, 5) ?? '',
+    task_ids: [...(slot?.task_ids ?? [])],
+  }
+}
+async function saveSlot(slot?: TimeSlot) {
+  const data = draft.value
+  if (data.timeFrom >= data.timeTo) throw Error('Choose a later end time.')
+  if (slot) await updateTimeSlots([{ id: slot.id, ...data }])
+  else await createTimeSlots([data])
+  selectedId.value = data.table_id ?? ''
+}
 
 const rows = computed<GanttRow[]>(() => {
   const result: GanttRow[] = []
@@ -144,7 +214,7 @@ const rows = computed<GanttRow[]>(() => {
     })
   }
 
-  for (const slot of slots.value) {
+  for (const slot of visible.value) {
     const start = minutesFromTime(slot.timeFrom)
     const end = minutesFromTime(slot.timeTo)
     result.push({
@@ -176,7 +246,8 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const [days, timeSlots] = await Promise.all([listTimetables(), listTimeSlots()])
+    const [days, timeSlots, items] = await Promise.all([listTimetables(), listTimeSlots(), listTasks()])
+    tasks.value = items
 
     timetables.value = [...days].sort(
       (a, b) => new Date(b.dayStartTime).getTime() - new Date(a.dayStartTime).getTime(),
@@ -185,7 +256,7 @@ async function load() {
       (a, b) => minutesFromTime(a.timeFrom) - minutesFromTime(b.timeFrom),
     )
 
-    if (!timetables.value.some((day) => day.id === selectedId.value)) {
+    if (selectedId.value && !timetables.value.some((day) => day.id === selectedId.value)) {
       selectedId.value = timetables.value[0]?.id ?? ''
     }
   } catch (err) {
@@ -197,5 +268,5 @@ async function load() {
   }
 }
 
-onMounted(load)
+useWorkspace(load)
 </script>

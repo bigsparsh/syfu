@@ -1,10 +1,12 @@
+import os
+from pathlib import Path
 from langchain_core.tools import tool
 from platformdirs import user_cache_path
 
-from src.background.utils.cache import ensure_cache_structure
+from background.utils.cache import ensure_cache_structure
 
 ensure_cache_structure()
-cache_path = user_cache_path("syfu")
+cache_path = Path(os.environ.get("SYFU_HOME") or user_cache_path("syfu"))
 
 CONTEXT_DIR= cache_path / "context"
 
@@ -17,7 +19,7 @@ def update_long_term_context(data: str):
         data (str): New modified data that is to be overwritten on long-term.md
     """
     print("[tool-invoke][update-long-term-context]")
-    with open(CONTEXT_DIR / "long-term-context.md", "w") as f:
+    with open(CONTEXT_DIR / "long-term-context.md", "w", encoding="utf-8") as f:
         f.write(data)
 
 @tool()
@@ -30,7 +32,7 @@ def update_short_term_context(data: str):
     """
 
     print("[tool-invoke][update-short-term-context]")
-    with open(CONTEXT_DIR / "short-term-context.md", "w") as f:
+    with open(CONTEXT_DIR / "short-term-context.md", "w", encoding="utf-8") as f:
         f.write(data)
 
 @tool()
@@ -42,7 +44,7 @@ def get_short_term_context():
     """
 
     print("[tool-invoke][get-short-term-context]")
-    with open(CONTEXT_DIR / "short-term-context.md", "r") as f:
+    with open(CONTEXT_DIR / "short-term-context.md", "r", encoding="utf-8") as f:
         return f.read()
 
 
@@ -56,5 +58,5 @@ def get_long_term_context():
     """
 
     print("[tool-invoke][get-long-term-context]")
-    with open(CONTEXT_DIR / "long-term-context.md", "r") as f:
+    with open(CONTEXT_DIR / "long-term-context.md", "r", encoding="utf-8") as f:
         return f.read()

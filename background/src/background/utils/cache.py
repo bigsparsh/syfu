@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from platformdirs import user_cache_dir
@@ -5,7 +6,7 @@ from platformdirs import user_cache_dir
 
 def ensure_cache_structure() -> None:
 
-    cache_root = Path(user_cache_dir("syfu"))
+    cache_root = Path(os.environ.get("SYFU_HOME") or user_cache_dir("syfu"))
 
     directories = [
         cache_root / "context",

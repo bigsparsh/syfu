@@ -1,5 +1,5 @@
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
@@ -22,9 +22,9 @@ class DeleteRequest(BaseModel):
 def loads(payload: str):
     """Safely parse a tool's JSON-string return value."""
     try:
-        return json.loads(payload)
+        return raise_on_tool_error(json.loads(payload))
     except (json.JSONDecodeError, TypeError):
-        return payload
+        return raise_on_tool_error(payload)
 
 
 def new_prompt_id() -> str:
@@ -57,17 +57,17 @@ def add_point_routes(router: APIRouter, entity: str, get_t, add_t, update_t, del
             loads(add_t.func(parent_id, points, prompt_id=new_prompt_id()))
         )
 
-    def _update(parent_id: str, points: list[UpdatePointSchema]):
+    def _update(parent_id: UUID, points: list[UpdatePointSchema]):
         return MessageResponse(
             message=raise_on_tool_error(
-                loads(update_t.func(points, prompt_id=new_prompt_id()))
+                loads(update_t.func(points, parent_id=parent_id, prompt_id=new_prompt_id()))
             )
         )
 
-    def _delete(parent_id: str, payload: DeleteRequest):
+    def _delete(parent_id: UUID, payload: DeleteRequest):
         return MessageResponse(
             message=raise_on_tool_error(
-                loads(delete_t.func(payload.ids, prompt_id=new_prompt_id()))
+                loads(delete_t.func(payload.ids, parent_id=parent_id, prompt_id=new_prompt_id()))
             )
         )
 

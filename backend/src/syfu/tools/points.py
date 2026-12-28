@@ -51,13 +51,23 @@ def _make_point_tools(entity: str, parent_model, point_model, fk: str):
         create_tool_log(f"add_{entity}_points", input_log, res, prompt_id)
         return res
 
-    def update_points(points: list[UpdatePointSchema], prompt_id: str) -> str:
+    def owns_points(session, parent_id, ids):
+        if session.get(parent_model, parent_id) is None:
+            return False
+        owned = session.scalars(select(point_model.id).where(
+            getattr(point_model, fk) == parent_id, point_model.id.in_(ids)
+        ))
+        return set(owned) == set(ids)
+
+    def update_points(points: list[UpdatePointSchema], prompt_id: str, parent_id: uuid.UUID | None = None) -> str:
         print(f"[tool-invoke][update_{entity}_points]")
         mappings = [
             {k: v for k, v in p.model_dump(exclude_unset=True).items() if v is not None}
             for p in points
         ]
         with Session(db) as session:
+            if parent_id and not owns_points(session, parent_id, [m["id"] for m in mappings]):
+                return "Error: point or parent not found"
             session.bulk_update_mappings(point_model, mappings)
             session.commit()
         res = f"Successfully updated {entity} points with IDs {[str(m['id']) for m in mappings]}"
@@ -66,14 +76,17 @@ def _make_point_tools(entity: str, parent_model, point_model, fk: str):
         )
         return res
 
-    def delete_points(ids: list[str], prompt_id: str) -> str:
+    def delete_points(ids: list[str], prompt_id: str, parent_id: uuid.UUID | None = None) -> str:
         print(f"[tool-invoke][delete_{entity}_points]")
         try:
             uuids = [uuid.UUID(i.strip()) for i in ids]
         except Exception as err:
             return f"Error occured: {err}"
         with Session(db) as session:
-            session.execute(delete(point_model).where(point_model.id.in_(uuids)))
+            if parent_id and not owns_points(session, parent_id, uuids):
+                return "Error: point or parent not found"
+            if session.execute(delete(point_model).where(point_model.id.in_(uuids))).rowcount != len(set(uuids)):
+                return "Error: record not found"
             session.commit()
         res = f"Successfully deleted {entity} points with IDs {ids}"
         create_tool_log(f"delete_{entity}_points", json.dumps(ids), res, prompt_id)
@@ -86,6 +99,8 @@ def _make_point_tools(entity: str, parent_model, point_model, fk: str):
         except Exception as err:
             return f"Error parsing {entity} ID: {err}"
         with Session(db) as session:
+            if session.get(parent_model, pid) is None:
+                return "Error: parent not found"
             rows = session.scalars(
                 select(point_model).where(getattr(point_model, fk) == pid)
             ).all()

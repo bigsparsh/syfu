@@ -1,25 +1,38 @@
 import { createApp } from 'vue'
 import { MotionPlugin } from 'motion-v'
 import './style.css'
-import App from './App.vue';
-import Landing from './Landing.vue';
-import { createMemoryHistory, createRouter } from 'vue-router';
-import Dashboard from './pages/Dashboard.vue';
-import "@fontsource/sora";
-import "@fontsource/space-grotesk";
+import App from './App.vue'
+import Landing from './Landing.vue'
+import { createWebHashHistory, createRouter } from 'vue-router'
+import Dashboard from './pages/Dashboard.vue'
+import '@fontsource/sora'
+import '@fontsource/space-grotesk'
 
 const routes = [
-    { path: "/", component: Landing },
-    { path: "/dashboard", component: Dashboard }
+  { path: '/', component: Landing },
+  {
+    path: '/dashboard/:section(home|projects|tasks|agendas|timetable|memory|settings|chat|analytics|suggestions)?',
+    component: Dashboard,
+  },
 ]
 
 export const router = createRouter({
-    history: createMemoryHistory(),
-    routes,
+  history: createWebHashHistory(),
+  routes,
 })
 
-const app = createApp(App);
+const app = createApp(App)
 
 app.use(MotionPlugin)
 app.use(router)
-app.mount('#app')
+import { boot, desktop } from './lib/desktop'
+if (!desktop) app.mount('#app')
+else
+  boot()
+    .then((ready) => {
+      if (ready) app.mount('#app')
+    })
+    .catch(() => {
+      document.body.textContent =
+        'Could not open your workspace. Check local storage permissions and restart SYFU.'
+    })

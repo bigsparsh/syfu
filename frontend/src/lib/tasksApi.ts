@@ -10,6 +10,10 @@ export type { Point, PointDraft, PointUpdate } from './pointsApi'
 export type Priority = 'important' | 'do_it' | 'chill'
 
 export interface Task {
+  minutes: number
+  recurrence: string
+  reminder: number | null
+  completedAt: string | null
   id: string
   title: string
   description: string | null
@@ -23,6 +27,9 @@ export interface Task {
 }
 
 export interface TaskDraft {
+  minutes?: number
+  recurrence?: string
+  reminder?: number | null
   title: string
   description?: string | null
   assocDate?: string | null
@@ -34,6 +41,9 @@ export interface TaskDraft {
 }
 
 export interface TaskUpdate {
+  minutes?: number
+  recurrence?: string
+  reminder?: number | null
   id: string
   title?: string | null
   description?: string | null
@@ -51,7 +61,8 @@ async function handle<T>(res: Response): Promise<T> {
     let detail = `HTTP ${res.status}`
     try {
       const body = await res.json()
-      if (body && body.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
+      if (body && body.detail)
+        detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
     } catch {
       /* non-json error body */
     }

@@ -1,0 +1,156 @@
+"""Run the packaged app in a private local browser window."""
+import argparse
+import json
+import os
+import secrets
+import shutil
+import site
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+if sys.stdout is None:
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+
+BASE = Path(__file__).resolve().parent
+site.addsitedir(str(BASE / "vendor"))
+sys.path.insert(0, str(BASE / "src"))
+
+from platformdirs import user_data_path
+from syfu import backup
+
+
+def window(url, profile):
+    candidates = [shutil.which(n) for n in ("microsoft-edge", "google-chrome", "chromium")]
+    candidates += [Path(os.environ.get(k, "")) / path for k in ("PROGRAMFILES(X86)", "PROGRAMFILES")
+                   for path in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe")
+                   if os.environ.get(k)]
+    candidates.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    for binary in candidates:
+        if binary and Path(binary).is_file():
+            subprocess.Popen([binary, "--app="+url, "--user-data-dir="+str(profile),
+                              "--no-first-run", "--no-default-browser-check"])
+            return
+    webbrowser.open(url)
+
+
+def serve(sock, args, root):
+    os.environ["SYFU_HOME"] = str(root)
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    import uvicorn
+    from fastapi import Request
+    from fastapi.responses import FileResponse, RedirectResponse, Response
+    from fastapi.staticfiles import StaticFiles
+    from starlette.background import BackgroundTask
+    from syfu.main import app
+    from syfu import provider
+
+    host = "127.0.0.1:" + str(sock.getsockname()[1])
+    origin = "http://" + host
+    token = secrets.token_urlsafe(32)
+    entry = "/open/" + secrets.token_urlsafe(32)
+    last_seen = time.monotonic()
+    app.include_router(provider.router, prefix="/api")
+
+    @app.middleware("http")
+    async def authorize(request: Request, call_next):
+        nonlocal entry, last_seen
+        if request.headers.get("host") != host or request.headers.get("origin", origin) != origin:
+            return Response(status_code=403)
+        if request.url.path == entry:
+            entry = None
+            response = RedirectResponse("/#/dashboard")
+            response.set_cookie("syfu", token, httponly=True, samesite="strict")
+        elif request.cookies.get("syfu") != token:
+            return Response(status_code=403)
+        else:
+            last_seen = time.monotonic()
+            response = await call_next(request)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/desktop")
+    def desktop():
+        pending = root / "browser.json"
+        return {"workspace": str(root), "restore": json.loads(pending.read_text("utf-8"))
+                if pending.exists() else None}
+
+    @app.post("/api/desktop/restored")
+    def restored():
+        (root / "browser.json").unlink(missing_ok=True)
+
+    @app.post("/api/desktop/backup")
+    def download(data: dict[str, str]):
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp:
+            path = Path(tmp.name)
+        try:
+            backup.export(root, path, data)
+            return FileResponse(path, filename="SYFU-backup.zip", background=BackgroundTask(path.unlink))
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+
+    @app.post("/api/desktop/quit")
+    def quit_app():
+        server.should_exit = True
+
+    app.mount("/", StaticFiles(directory=BASE / "web", html=True))
+    server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+    url = origin + entry
+
+    def open_when_ready():
+        nonlocal last_seen
+        while not server.started:
+            time.sleep(.1)
+        last_seen = time.monotonic()
+        if args.headless:
+            print(url, flush=True)
+        else:
+            window(url, root.parent / "browser")
+        while not server.should_exit:
+            time.sleep(5)
+            if time.monotonic() - last_seen > 300:
+                server.should_exit = True
+
+    threading.Thread(target=open_when_ready, daemon=True).start()
+    server.run(sockets=[sock])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--home", type=Path, default=user_data_path("SYFU", appauthor=False) / "workspace")
+    parser.add_argument("--port", type=int, default=48761)
+    parser.add_argument("--restore", nargs="?", const="")
+    parser.add_argument("--headless", action="store_true")
+    args = parser.parse_args()
+    root = args.home.expanduser().resolve()
+    with socket.socket() as sock:
+        if sys.platform == "win32":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            sock.bind(("127.0.0.1", args.port))
+        except OSError:
+            raise SystemExit("SYFU is already open or the port is in use. Quit it in Settings first.")
+        if args.restore is not None:
+            source = args.restore or input("Path to trusted SYFU backup ZIP: ").strip().strip('"')
+            old = backup.restore(root, source)
+            print("Restored.", "Previous workspace: "+str(old) if old.exists() else "")
+            return
+        serve(sock, args, root)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException as exc:
+        if sys.executable.lower().endswith("pythonw.exe"):
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, str(exc), "SYFU startup", 16)
+        raise

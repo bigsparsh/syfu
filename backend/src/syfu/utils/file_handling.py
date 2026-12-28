@@ -1,14 +1,17 @@
+import os
 import json
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 from datetime import date, datetime
 from platformdirs import user_cache_dir, user_cache_path
 
-LOG_LOCATION = user_cache_path("syfu") / "logs"
+_log_lock = Lock()
+LOG_LOCATION = Path(os.environ.get("SYFU_HOME") or user_cache_path("syfu")) / "logs"
 
 def ensure_cache_structure() -> None:
 
-    cache_root = Path(user_cache_dir("syfu"))
+    cache_root = Path(os.environ.get("SYFU_HOME") or user_cache_dir("syfu"))
 
     directories = [
         cache_root / "context",
@@ -34,7 +37,7 @@ ensure_cache_structure()
 
 def create_tool_log(tool_name, input, result, prompt_id):
     dt = str(date.today())
-    with open(f"{LOG_LOCATION}/{dt}.jsonl", 'a') as f:
+    with _log_lock, (LOG_LOCATION / f"{dt}.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps({
             'log_id': str(uuid4()),
             'prompt_id': prompt_id,

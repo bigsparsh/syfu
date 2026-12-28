@@ -26,6 +26,7 @@
       <div class="h-12 flex items-center gap-3 px-5 border-b border-white/10 bg-black shrink-0">
         <button
           class="lg:hidden w-7 h-7 shrink-0 flex items-center justify-center border border-white/20 text-white"
+          aria-label="Open menu"
           @click="mobileOpen = true"
         >
           <Icon name="menu" :size="16" />
@@ -43,29 +44,19 @@
         <span class="ml-auto text-[11px] text-zinc-400 tabular-nums">{{ today }}</span>
       </div>
 
+      <ReminderBar />
       <!-- Active view -->
-      <div class="flex-1 p-5 min-h-0 overflow-y-auto">
+      <div :class="{ compact: preferences.compact }" class="flex-1 p-3 sm:p-5 min-h-0 overflow-y-auto">
         <HomeView v-if="active === 'home'" class="lg:h-full" />
         <TasksView v-else-if="active === 'tasks'" class="lg:h-full" />
+        <MemoryView v-else-if="active === 'memory'" />
+        <SettingsView v-else-if="active === 'settings'" />
+        <AgendasView v-else-if="active === 'agendas'" />
         <ProjectsView v-else-if="active === 'projects'" class="lg:h-full" />
         <TimetableView v-else-if="active === 'timetable'" class="lg:h-full" />
-        <PlaceholderView
-          v-else-if="active === 'suggestions'"
-          icon="suggestions"
-          title="Suggestions"
-          description="Intelligent nudges computed from your calendar, habits and energy — everything that helps you reclaim your day."
-          :chips="['Smart', 'Focus', 'Rest']"
-          class="lg:h-full"
-        />
+        <PlannerView v-else-if="active === 'suggestions'" />
         <ChatView v-else-if="active === 'chat'" class="lg:h-full" />
-        <PlaceholderView
-          v-else-if="active === 'analytics'"
-          icon="analytics"
-          title="Analytics"
-          description="Your time, spent and saved. Break it down by week, project and focus to see where the hours actually go."
-          :chips="['Focus', 'Projects', 'Trends']"
-          class="lg:h-full"
-        />
+        <AnalyticsView v-else-if="active === 'analytics'" />
       </div>
     </div>
   </div>
@@ -73,25 +64,37 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { preferences } from '../lib/workspace'
+import MemoryView from './dashboard/MemoryView.vue'
+import SettingsView from './dashboard/SettingsView.vue'
+import AgendasView from './dashboard/AgendasView.vue'
 import Sidebar from './dashboard/Sidebar.vue'
 import HomeView from './dashboard/HomeView.vue'
 import ChatView from './dashboard/ChatView.vue'
 import TasksView from './dashboard/TasksView.vue'
 import ProjectsView from './dashboard/ProjectsView.vue'
 import TimetableView from './dashboard/TimetableView.vue'
-import PlaceholderView from './dashboard/PlaceholderView.vue'
+import PlannerView from './dashboard/PlannerView.vue'
+import AnalyticsView from './dashboard/AnalyticsView.vue'
+import ReminderBar from './dashboard/ReminderBar.vue'
 import Icon from '../components/Icon.vue'
 
-const collapsed = ref(false)
+const collapsed = ref(preferences.collapsed)
 const mobileOpen = ref(false)
 
-const active = ref('home')
+const route = useRoute()
+const router = useRouter()
+const active = computed(() => String(route.params.section || 'home'))
 const onSelect = (id: string) => {
-  active.value = id
+  void router.push('/dashboard/' + id)
   mobileOpen.value = false
 }
 
 const titles: Record<string, string> = {
+  agendas: 'Agendas',
+  memory: 'Memory',
+  settings: 'Settings',
   home: 'Home',
   tasks: 'Tasks',
   projects: 'Projects',

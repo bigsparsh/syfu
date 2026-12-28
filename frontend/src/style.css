@@ -1,94 +1,185 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
-.sora { 
-    font-family: "Sora", sans-serif;
+.sora {
+  font-family: 'Sora', sans-serif;
 }
 .space {
-    font-family: "Space Grotesk", sans-serif;
+  font-family: 'Space Grotesk', sans-serif;
 }
 
 :root {
-    color-scheme: dark;
+  color-scheme: dark;
 }
 
-html, body {
-    background: #000;
-    color: #fff;
+html,
+body {
+  background: #000;
+  color: #fff;
 }
 
 /* Default to sharp edges + no margins for the app shell */
 * {
-    border-radius: 0;
+  border-radius: 0;
 }
 
 body {
-    margin: 0;
-    font-family: "Space Grotesk", "Sora", sans-serif;
-    -webkit-font-smoothing: antialiased;
+  margin: 0;
+  font-family: 'Space Grotesk', 'Sora', sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Slightly larger root scale so rem-based type (and spacing) grows app-wide. */
 html {
-    font-size: 17px;
+  font-size: 17px;
 }
 
 /* The dashboard uses fixed-pixel micro labels; bump those for legibility too. */
 .text-\[8px\],
 .text-\[9px\] {
-    font-size: 11px;
+  font-size: 11px;
 }
 .text-\[10px\] {
-    font-size: 12px;
+  font-size: 12px;
 }
 .text-\[11px\] {
-    font-size: 13px;
+  font-size: 13px;
 }
 .text-\[12px\] {
-    font-size: 14px;
+  font-size: 14px;
 }
 .text-\[13px\] {
-    font-size: 15px;
+  font-size: 15px;
 }
 .text-\[20px\] {
-    font-size: 24px;
+  font-size: 24px;
 }
 
 /* Thin, neutral scrollbars that match the B&W aesthetic */
 * {
-    scrollbar-width: thin;
-    scrollbar-color: #3f3f46 transparent;
+  scrollbar-width: thin;
+  scrollbar-color: #3f3f46 transparent;
 }
 ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-    background: #3f3f46;
-    border-radius: 0;
+  background: #3f3f46;
+  border-radius: 0;
 }
 
 /* Generic fade for toggled overlays (mobile backdrop) */
 .fade-enter-active,
 .fade-leave-active {
-    transition: opacity 0.2s ease-out;
+  transition: opacity 0.2s ease-out;
 }
 .fade-enter-from,
 .fade-leave-to {
-    opacity: 0;
+  opacity: 0;
 }
 
 /* Slide-up for toggled panels (TasksView form) */
 .slide-enter-active,
 .slide-leave-active {
-    transition: opacity 0.25s ease-out, transform 0.25s ease-out, margin-top 0.25s ease-out;
+  transition:
+    opacity 0.25s ease-out,
+    transform 0.25s ease-out,
+    margin-top 0.25s ease-out;
 }
 .slide-enter-from {
-    opacity: 0;
-    margin-top: -1.5rem;
-    transform: translateY(1.5rem);
+  opacity: 0;
+  margin-top: -1.5rem;
+  transform: translateY(1.5rem);
 }
 .slide-leave-to {
-    opacity: 0;
-    margin-top: -1.5rem;
-    transform: translateY(1.5rem);
+  opacity: 0;
+  margin-top: -1.5rem;
+  transform: translateY(1.5rem);
+}
+.planner {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.planner h2 {
+  font:
+    700 11px Sora,
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #b6b6be;
+  margin-bottom: 10px;
+}
+.planner p {
+  color: #aaaab2;
+  line-height: 1.6;
+}
+.panel,
+dialog.planner {
+  background: #0e0e0f;
+  border: 1px solid #343436;
+  padding: clamp(14px, 2vw, 26px);
+}
+dialog.planner {
+  margin: auto;
+  width: min(440px, 92vw);
+  color: white;
+  max-height: 90dvh;
+}
+dialog.planner::backdrop {
+  background: #000b;
+  backdrop-filter: blur(4px);
+}
+.planner label {
+  display: block;
+  color: #d4d4d8;
+  font-size: 13px;
+}
+.planner :is(input:not([type='checkbox']), textarea, select) {
+  display: block;
+  background: #19191b;
+  border: 1px solid #444;
+  padding: 9px;
+  width: 100%;
+  margin-top: 5px;
+  color: white;
+  font-size: 14px;
+}
+.planner > div > select {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+.act {
+  padding: 7px 12px;
+  background: #171717;
+  color: #fafafa;
+  border: 1px solid #454545;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.act.primary,
+.act:hover {
+  background: white;
+  color: black;
+}
+.act.danger {
+  color: #fda4af;
+}
+.act.danger:hover {
+  background: #48151b;
+}
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 15px 0;
+  border-top: 1px solid #303030;
+}
+.compact .line {
+  padding: 6px 0;
+}
+.planner a:hover {
+  text-decoration: underline;
 }

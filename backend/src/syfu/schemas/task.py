@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 from datetime import datetime
 from enum import StrEnum
 
@@ -13,7 +14,14 @@ class TaskPriority(StrEnum):
     CHL = "chill"
 
 
-class TaskItem(BaseModel):
+class PlanningFields(BaseModel):
+    minutes: int = Field(default=30, ge=1, le=720)
+    recurrence: Literal["none", "daily", "weekly", "monthly"] = "none"
+    reminder: int | None = Field(default=None, ge=0, le=10080, description="Minutes before deadline")
+
+
+class TaskItem(PlanningFields):
+    completedAt: datetime | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID | None = Field(
@@ -54,10 +62,10 @@ class TaskSchema(BaseModel):
     tasks: list[TaskItem] = Field(default_factory=list, description="List of tasks.")
 
 
-class UpdateTaskSchema(BaseModel):
+class UpdateTaskSchema(PlanningFields):
     model_config = ConfigDict(from_attributes=True)
 
-    id: uuid.UUID = Field(default=None, description="Unique identifier for the task.")
+    id: uuid.UUID = Field(description="Unique identifier for the task.")
     title: str | None = Field(default=None, description="Title of the task.")
     description: str | None = Field(
         default=None, description="Detailed description of the task."

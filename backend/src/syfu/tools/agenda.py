@@ -134,7 +134,8 @@ def delete_agendas(ids: list[str], prompt_id: str) -> str:
     except Exception as err:
         return f"Error occured: {err}"
     with Session(db) as session:
-        session.execute(delete(Agenda).where(Agenda.id.in_(uuids)))
+        if session.execute(delete(Agenda).where(Agenda.id.in_(uuids))).rowcount != len(set(uuids)):
+            return "Error: record not found"
         session.commit()
         res = f"Successfully deleted agendas with IDs {ids}"
         create_tool_log("delete_agendas", json.dumps(ids), res, prompt_id)

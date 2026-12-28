@@ -1,15 +1,14 @@
-import json
-from datetime import date, datetime, timedelta
-from itertools import islice
-from operator import itemgetter
+import os
 from pathlib import Path
+import json
+from itertools import islice
 
 from platformdirs import user_cache_path
 
-from src.background.utils.cache import ensure_cache_structure
+from background.utils.cache import ensure_cache_structure
 
 ensure_cache_structure()
-cache_path = user_cache_path("syfu")
+cache_path = Path(os.environ.get("SYFU_HOME") or user_cache_path("syfu"))
 
 SYNC_FILE_PATH = cache_path / ".sync_state.json"
 LOG_FILE_PATH = cache_path / "logs"
@@ -18,61 +17,31 @@ LOG_INGEST_THRESHOLD = 5
 IGNORE_TOOLS = ["deep_search", "web_search"]
 
 
-def get_sync_state() -> dict[any]:
-    with open(SYNC_FILE_PATH, "r") as f:
-        res = f.read()
-        if res.strip() == "":
-            return {"last_file": f"{date.today()}.jsonl", "last_offset": 0}
-        res = json.loads(res)
-        return res
-
-
-def update_sync_state(date_file: str, log_idx: int):
-    with open(SYNC_FILE_PATH, "w") as f:
-        f.write(json.dumps({"last_file": date_file, "last_offset": log_idx}))
-
-
-def get_log_data():
-    last_file, last_offset = itemgetter("last_file", "last_offset")(get_sync_state())
+def get_log_data(state=None):
+    """Read a batch without acknowledging it. Offsets count physical lines."""
+    if state is None:
+        raw = SYNC_FILE_PATH.read_text(encoding="utf-8").strip()
+        state = json.loads(raw) if raw else {"last_file": "", "last_offset": 0}
     logs = []
-    date_format = "%Y-%m-%d"
-    last_date = datetime.strptime(last_file.split(".")[0], date_format).date()
+    for path in sorted(LOG_FILE_PATH.glob("????-??-??.jsonl")):
+        if path.name < state["last_file"]:
+            continue
+        offset = state["last_offset"] if path.name == state["last_file"] else 0
+        with path.open(encoding="utf-8") as stream:
+            for line in islice(stream, offset, None):
+                if not line.endswith("\n"):
+                    return logs, state  # writer still appending
+                record = json.loads(line)
+                offset += 1
+                state = {"last_file": path.name, "last_offset": offset}
+                if record["tool_name"] not in IGNORE_TOOLS:
+                    logs.append(record)
+                    if len(logs) == LOG_INGEST_THRESHOLD:
+                        return logs, state
+    return logs, state
 
-    try:
-        with open(f"{LOG_FILE_PATH / str(last_date)}.jsonl", "r") as f:
-            for line in islice(f, last_offset, None):
-                print(last_date, last_offset)
-                log = json.loads(line)
-                if log["tool_name"] not in IGNORE_TOOLS:
-                    logs.append(json.loads(line))
-                last_offset += 1
-                if len(logs) == LOG_INGEST_THRESHOLD:
-                    break
 
-            while len(logs) != LOG_INGEST_THRESHOLD:
-                last_offset = 0
-                last_date += timedelta(days=1)
-                log_file_path = Path(f"{LOG_FILE_PATH / str(last_date)}.jsonl")
-                if log_file_path.exists():
-                    with open(log_file_path, "r") as f1:
-                        for line in islice(f1, last_offset, None):
-                            print(last_date, last_offset)
-                            log = json.loads(line)
-                            if log["tool_name"] not in IGNORE_TOOLS:
-                                logs.append(json.loads(line))
-                            last_offset += 1
-                            if len(logs) == LOG_INGEST_THRESHOLD:
-                                break
-                if last_date > date.today():
-                    last_date -= timedelta(days=1)
-                    break
-
-    except FileNotFoundError:
-        print("This log file doesn't exist yet.")
-    with open(SYNC_FILE_PATH, "w") as f:
-        f.write(
-            json.dumps(
-                {"last_file": f"{last_date!s}.jsonl", "last_offset": last_offset}
-            )
-        )
-    return logs
+def acknowledge(state):
+    pending = SYNC_FILE_PATH.with_suffix(".tmp")
+    pending.write_text(json.dumps(state), encoding="utf-8")
+    pending.replace(SYNC_FILE_PATH)

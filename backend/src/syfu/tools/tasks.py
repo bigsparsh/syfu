@@ -1,9 +1,10 @@
 import json
 import uuid
-from datetime import datetime
+from calendar import monthrange
+from datetime import datetime, timedelta
 
 from langchain_core.tools import tool
-from sqlalchemy import Update, delete, or_, select, update
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.orm import Session
 
 from syfu.core.db import db
@@ -104,11 +105,15 @@ def create_tasks(tasks: list[TaskItem], prompt_id: str) -> str:
     """
 
     print("[tool-invoke][create_tasks]")
+    for item in tasks:
+        if item.reminder is not None and not item.deadline:
+            return "Error: reminders require a deadline"
     input_log = json.dumps([t.model_dump(mode="json") for t in tasks])
     with Session(db) as session:
         tasks = [
             Task(
-                **d.model_dump(exclude={"points"}),
+                **d.model_dump(exclude={"points", "completedAt"}),
+                completedAt=datetime.now() if d.completed else None,
                 task_points=[TaskPoint(**p.model_dump(exclude_none=True)) for p in d.points],
             )
             for d in tasks
@@ -143,11 +148,63 @@ def delete_tasks(ids: list[str], prompt_id: str) -> str:
         return f"Error occured: {err}"
 
     with Session(db) as session:
-        session.execute(delete(Task).where(Task.id.in_(uuids)))
+        if session.execute(delete(Task).where(Task.id.in_(uuids))).rowcount != len(set(uuids)):
+            return "Error: record not found"
         session.commit()
         res = f"Successfully deleted tasks with IDs {ids}"
         create_tool_log("delete_tasks", json.dumps(ids), res, prompt_id)
         return res
+
+
+def apply_updates(mappings):
+    # Serialize completion and creation of the successor in one SQLite transaction.
+    with Session(db) as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        for changes in mappings:
+            task = session.get(Task, changes["id"])
+            if task is None:
+                return "Error: task not found"
+            if any(changes.get(key, True) is None for key in ("title", "completed", "priority")):
+                return "Error: title, completed and priority cannot be null"
+            if "deadline" in changes and changes["deadline"] != task.deadline:
+                task.anchor = None
+            for key, value in changes.items():
+                if key not in ("id", "completed"):
+                    setattr(task, key, value)
+            if not task.deadline and task.reminder is not None:
+                if changes.get("reminder") is not None:
+                    return "Error: reminders require a deadline"
+                task.reminder = None
+            if "completed" not in changes or changes["completed"] == task.completed:
+                continue
+            task.completed = changes["completed"]
+            task.completedAt = datetime.now() if task.completed else None
+            if not task.completed or task.spawned or task.recurrence == "none":
+                continue
+            base = (task.deadline or task.assocDate or task.completedAt).replace(tzinfo=None)
+            anchor = task.anchor or base.day
+            target = base
+            while True:
+                if task.recurrence == "monthly":
+                    year = target.year + (target.month == 12)
+                    month = target.month % 12 + 1
+                    target = target.replace(year=year, month=month,
+                                            day=min(anchor, monthrange(year, month)[1]))
+                else:
+                    target += timedelta(days=7 if task.recurrence == "weekly" else 1)
+                if target > task.completedAt:
+                    break
+            task.spawned = True
+            session.add(Task(
+                title=task.title, description=task.description, project_id=task.project_id,
+                minutes=task.minutes, priority=task.priority, recurrence=task.recurrence,
+                deadline=target if task.deadline else None, reminder=task.reminder, anchor=anchor,
+                assocDate=task.assocDate + (target - base) if task.assocDate else
+                          (target if not task.deadline else None),
+                task_points=[TaskPoint(title=p.title, description=p.description)
+                             for p in task.task_points],
+            ))
+        session.commit()
 
 
 @tool("complete_task")
@@ -166,12 +223,12 @@ def complete_task(id: str, status: bool, prompt_id: str) -> str:
         uid = uuid.UUID(id.strip())
     except Exception as err:
         return f"Error in task completion status updation: {err}"
-    with Session(db) as session:
-        session.execute(update(Task).where(Task.id == uid).values(completed=status))
-        session.commit()
-        res = f"Successfully marked task with id {id} as {'Completed' if status else 'Not Completed'}"
-        create_tool_log("complete_task", json.dumps({'id': id, 'status': status}), res, prompt_id)
-        return res
+    error = apply_updates([{"id": uid, "completed": status}])
+    if error:
+        return error
+    res = f"Task {id} marked {'completed' if status else 'open'}"
+    create_tool_log("complete_task", json.dumps({"id": id, "status": status}), res, prompt_id)
+    return res
 
 
 @tool("update_tasks")
@@ -197,19 +254,11 @@ def update_tasks(tasks: list[UpdateTaskSchema], prompt_id: str) -> str:
     """
 
     print("[tool-invoke][update_tasks]")
-    print(tasks)
-    try:
-        tasks = [task.model_dump(exclude_unset=True) for task in tasks]
-        tasks = [
-            {k: v for k, v in task.items() if v is not None or k == "project_id"}
-            for task in tasks
-        ]
-    except Exception as err:
-        print(f"Error occured while updation of tasks: {err}")
+    tasks = [item.model_dump(exclude_unset=True) for item in tasks]
 
-    with Session(db) as session:
-        session.bulk_update_mappings(Task, tasks)
-        session.commit()
+    error = apply_updates(tasks)
+    if error:
+        return error
 
     res = f"Successfully updated all the entries of the IDs {[x['id'] for x in tasks]}"
     create_tool_log("update_tasks", json.dumps(tasks, default=str), res, prompt_id)
