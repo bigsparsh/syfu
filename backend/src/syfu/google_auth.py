@@ -49,6 +49,9 @@ def store():
             CREATE TABLE IF NOT EXISTS accounts(
                 id TEXT PRIMARY KEY, email TEXT, permissions TEXT, auto INTEGER DEFAULT 0,
                 synced REAL DEFAULT 0, error TEXT DEFAULT '');
+            CREATE TABLE IF NOT EXISTS mail_results(
+                account TEXT REFERENCES accounts(id) ON DELETE CASCADE, id TEXT, data TEXT,
+                PRIMARY KEY(account,id));
             CREATE TABLE IF NOT EXISTS items(
                 account TEXT REFERENCES accounts(id) ON DELETE CASCADE, service TEXT, id TEXT,
                 data TEXT, image BLOB, mime TEXT, PRIMARY KEY(account,service,id));
@@ -93,6 +96,7 @@ class Permissions(BaseModel):
     ai: bool = False
     memory: bool = False
     chat: bool = False
+    content: bool = False
 
 
 class Choices(BaseModel):
@@ -225,6 +229,8 @@ def finish(code, uri, verifier, choices, expected):
             auto=excluded.auto,error='',synced=0""",
             (uid, info["email"], json.dumps(flags), choices.auto),
         )
+        if "gmail" not in flags:
+            con.execute("DELETE FROM mail_results WHERE account=?", (uid,))
         for service in SCOPES.keys() - flags.keys():
             con.execute(
                 "DELETE FROM items WHERE account=? AND service=?", (uid, service)
@@ -339,6 +345,8 @@ def preferences(uid: str, data: Choices):
             "UPDATE accounts SET permissions=?,auto=? WHERE id=?",
             (json.dumps(flags), data.auto, uid),
         )
+        if "gmail" not in flags:
+            con.execute("DELETE FROM mail_results WHERE account=?", (uid,))
         for service in old.keys() - flags.keys():
             con.execute(
                 "DELETE FROM items WHERE account=? AND service=?", (uid, service)

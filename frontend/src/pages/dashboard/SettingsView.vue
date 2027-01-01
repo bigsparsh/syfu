@@ -34,7 +34,8 @@ function save() {
 }
 </script>
 <template>
-  <nav aria-label="Settings categories" class="flex flex-wrap gap-2 mb-5">
+  <div class="settings-grid">
+  <nav v-glide="section" class="glide" aria-label="Settings categories">
     <RouterLink v-for="c in categories" :key="c.id"
       :to="{ path: '/dashboard/settings', query: { section: c.id } }"
       custom v-slot="{ href, navigate }">
@@ -80,4 +81,5 @@ function save() {
   </form>
   <div v-show="section === 'videos'"><VideoPicks settings /></div>
   <DesktopSettings v-if="desktop" :section="section" />
+  </div>
 </template>

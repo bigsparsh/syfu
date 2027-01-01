@@ -86,7 +86,7 @@ async function personalize() {
 useWorkspace(personalize)
 </script>
 <template>
-  <section class="planner grid gap-4">
+  <section class="planner page-grid">
     <div class="panel">
       <h2>Daily planner</h2>
       <p>

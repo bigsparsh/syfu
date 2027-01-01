@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { useRoute } from 'vue-router'
 import { computed, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
@@ -55,38 +57,39 @@ async function change(n?: Note, remove = false) {
 }
 </script>
 <template>
-  <section class="planner grid gap-3">
+  <section class="planner page-grid" data-item-group>
     <div class="panel">
-      <div class="flex gap-2 flex-wrap items-center">
+      <div class="flex gap-2 flex-wrap items-center" v-actions>
         <h2 class="grow">Knowledge base · {{ library.notes.length }}</h2>
         <button class="act" :disabled="busy" @click="load()">Refresh</button>
-        <ActionForm
-          v-for="item in [undefined, ...(note ? [note] : [])]"
-          :key="item?.id || 'new'"
-          :label="item ? 'Edit memory' : 'New memory'"
-          @open="start(item)"
-          :action="() => change(item)"
-          @saved="load()"
-        >
-          <label
-            >Title<input
-              required
-              maxlength="300"
-              v-model.trim="draft.title"
-              :readonly="item?.id.startsWith('md-')"
-          /></label>
-          <label>Content<textarea required rows="10" maxlength="200000" v-model="draft.body" /></label>
-        </ActionForm>
-        <ActionForm
-          v-if="note"
-          remove
-          label="Delete memory"
-          :action="() => change(note, true)"
-          @saved="load()"
-        >
-          Delete {{ note.title }}? This removes the note from recall. Original activity logs and chat
-          history remain.
-        </ActionForm>
+        <ItemMenu v-for="item in [undefined, ...(note ? [note] : [])]"
+          :key="item?.id || 'new'" label="Memory" :inline="!item">
+          <ActionForm
+            :label="item ? 'Edit memory' : 'New memory'"
+            @open="start(item)"
+            :action="() => change(item)"
+            @saved="load()"
+          >
+            <label
+              >Title<input
+                required
+                maxlength="300"
+                v-model.trim="draft.title"
+                :readonly="item?.id.startsWith('md-')"
+            /></label>
+            <label>Content<textarea required rows="10" maxlength="200000" v-model="draft.body" /></label>
+          </ActionForm>
+          <ActionForm
+            v-if="item"
+            remove
+            label="Delete memory"
+            :action="() => change(note, true)"
+            @saved="load()"
+          >
+            Delete {{ note.title }}? This removes the note from recall. Original activity logs and chat
+            history remain.
+          </ActionForm>
+        </ItemMenu>
       </div>
       <p>
         Chat can send relevant notes and context to your configured model. Keep sensitive details out of
@@ -108,7 +111,7 @@ async function change(n?: Note, remove = false) {
             :key="n.id"
             class="text-left w-full p-3 border-b border-white/10 hover:underline"
             :class="note?.id === n.id ? 'bg-accent text-black' : ''"
-            @click="selected = n.id"
+            v-actions="() => selected = n.id" @click="selected = n.id"
           >
             <small class="block uppercase tracking-widest opacity-70">{{ source(n.id) }}</small
             >{{ n.title }}
@@ -116,7 +119,7 @@ async function change(n?: Note, remove = false) {
           <p v-if="!results.length">No matching memories.</p>
         </div>
       </div>
-      <article v-if="note" class="panel min-w-0">
+      <article v-actions="() => {}" v-if="note" class="panel min-w-0">
         <h2>{{ source(note.id) }} · {{ new Date(note.updated).toLocaleString() }}</h2>
         <h3 class="sora text-xl mb-4">{{ note.title }}</h3>
         <div class="whitespace-pre-wrap">{{ note.body || 'Empty document. Edit to add context.' }}</div>

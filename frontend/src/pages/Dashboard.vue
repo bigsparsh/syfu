@@ -1,5 +1,5 @@
 <template>
-  <div @keydown.esc="mobileOpen = false" class="min-h-screen w-screen flex overflow-x-hidden bg-black lg:h-screen lg:overflow-hidden">
+  <div @keydown.esc="mobileOpen = false" class="app-shell bg-black">
     <!-- Retractable sidebar (drawer on mobile) -->
     <Sidebar
       class="h-full"
@@ -22,11 +22,11 @@
     </transition>
 
     <!-- Main area -->
-    <div class="flex-1 flex flex-col min-w-0">
+    <div class="workspace">
       <!-- Top bar -->
-      <div class="h-12 flex items-center gap-1 sm:gap-3 px-2 sm:px-5 border-b border-white/10 bg-black shrink-0">
+      <div class="workspace-header">
         <button
-          class="lg:hidden w-7 h-7 shrink-0 flex items-center justify-center border border-white/20 text-white"
+          class="lg:hidden w-7 h-7 shrink-0 flex items-center justify-center rounded-lg bg-neutral-900 text-white"
           aria-label="Open menu"
           @click="mobileOpen = true"
         >
@@ -38,12 +38,8 @@
           <Icon name="menu" :size="16" />
         </button>
         <h1
-          v-motion
-          class="text-base lg:text-lg font-semibold tracking-tight text-white sora truncate"
+          class="page-title truncate"
           :key="active"
-          :initial="{ opacity: 0, y: -8 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }"
         >
           {{ headerFor(active) }}
         </h1>
@@ -54,20 +50,23 @@
       <ReminderBar :center="center" :unread="unread" :message="message"
         @clear="message = ''" @close="center = false" @count="count = $event" />
       <!-- Active view -->
-      <div ref="content" :class="{ compact: preferences.compact }" class="workspace-content flex-1 p-3 sm:p-5 min-h-0 overflow-y-auto">
-        <HomeView v-if="active === 'home'" class="lg:h-full" />
+      <div ref="content" :class="{ compact: preferences.compact }" class="workspace-content flex-1 min-h-0 overflow-y-auto">
+        <main v-reveal="route.fullPath" class="content-grid" :data-page="active">
+        <HomeView v-if="active === 'home'" />
         <TasksView :key="route.fullPath" v-else-if="active === 'tasks'" class="lg:h-full" />
         <MemoryView :key="route.fullPath" v-else-if="active === 'memory'" />
         <GoogleHub v-else-if="active === 'google'" />
         <SettingsView v-else-if="active === 'settings'" />
         <AgendasView :key="route.fullPath" v-else-if="active === 'agendas'" />
         <ProjectsView :key="route.fullPath" v-else-if="active === 'projects'" class="lg:h-full" />
-        <TimetableView :key="route.fullPath" v-else-if="active === 'timetable'" class="lg:h-full" />
+        <TimetableView :key="route.fullPath" v-else-if="active === 'timetable'" />
+        <VideoPicks v-else-if="active === 'youtube'" library />
         <PlannerView v-else-if="active === 'suggestions'" />
         <AnalyticsView v-else-if="active === 'analytics'" />
         <KeepAlive>
           <ChatView v-if="active === 'chat'" @unread="unread = $event" />
         </KeepAlive>
+        </main>
       </div>
     </div>
   </div>
@@ -87,6 +86,7 @@ import ChatView from './dashboard/ChatView.vue'
 import TasksView from './dashboard/TasksView.vue'
 import ProjectsView from './dashboard/ProjectsView.vue'
 import TimetableView from './dashboard/TimetableView.vue'
+import VideoPicks from './dashboard/VideoPicks.vue'
 import PlannerView from './dashboard/PlannerView.vue'
 import AnalyticsView from './dashboard/AnalyticsView.vue'
 import WorkspaceTools from './dashboard/WorkspaceTools.vue'
@@ -124,6 +124,7 @@ const titles: Record<string, string> = {
   tasks: 'Tasks',
   projects: 'Projects',
   timetable: 'Timetable',
+  youtube: 'YouTube',
   suggestions: 'Suggestions',
   chat: 'Chat',
   analytics: 'Analytics',

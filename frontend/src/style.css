@@ -1,10 +1,10 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-black: #0b0e16;
-  --color-neutral-950: #101420;
-  --color-neutral-900: #171d2c;
-  --color-neutral-800: #242d43;
+  --color-black: #101114;
+  --color-neutral-950: #141518;
+  --color-neutral-900: #1d1f23;
+  --color-neutral-800: #2a2c31;
   --color-accent: #b3bdff;
   --color-zinc-500: #949fb9;
   --color-zinc-400: #adb7cc;
@@ -20,10 +20,10 @@
 :root {
   color-scheme: dark;
   accent-color: var(--color-accent);
-  --surface: #141a28;
-  --divider: #30394e;
-  --control: #1d2537;
-  --stroke: #47536e;
+  --surface: #191a1e;
+  --divider: #303238;
+  --control: #212329;
+  --stroke: #464950;
 }
 
 html,
@@ -32,10 +32,6 @@ body {
   color: #fff;
 }
 
-/* Default to sharp edges + no margins for the app shell */
-* {
-  border-radius: 0;
-}
 
 body {
   margin: 0;
@@ -43,9 +39,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Slightly larger root scale so rem-based type (and spacing) grows app-wide. */
+
 html {
-  font-size: 17px;
+  font-size: 16px;
 }
 
 /* The dashboard uses fixed-pixel micro labels; bump those for legibility too. */
@@ -80,7 +76,7 @@ html {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--stroke);
-  border-radius: 0;
+  border-radius: 999px;
 }
 
 /* Generic fade for toggled overlays (mobile backdrop) */
@@ -129,10 +125,10 @@ html {
 }
 .panel,
 dialog.planner {
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   border: 1px solid var(--divider);
-  padding: clamp(14px, 2vw, 26px);
+  padding: var(--inset);
 }
 dialog.planner {
   margin: auto;
@@ -223,7 +219,7 @@ dialog.planner::backdrop {
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --color-black: #f5f7fc;
+  --color-black: #f7f7f5;
   --color-white: #141c30;
   --color-neutral-950: #fff;
   --color-neutral-900: #e9eef8;
@@ -235,9 +231,9 @@ dialog.planner::backdrop {
   --color-zinc-500: #536281;
   --color-zinc-600: #58637c;
   --surface: white;
-  --control: #edf1f9;
-  --divider: #d2daea;
-  --stroke: #8798b6;
+  --control: #f2f3f4;
+  --divider: #dedfdf;
+  --stroke: #c5c8cf;
   --color-amber-950: #ffefbf;
   --color-sky-950: #dbeafe;
   --color-amber-200: #85500a;

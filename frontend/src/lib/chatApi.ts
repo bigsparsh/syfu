@@ -6,6 +6,9 @@
 // back on later messages to continue the same thread.
 // ---------------------------------------------------------------------------
 
+import { preferences } from './workspace'
+import { appearance } from './appearance'
+
 export interface ToolEvent {
   type: 'tool'
   id: string
@@ -13,6 +16,8 @@ export interface ToolEvent {
   phase: 'running' | 'done' | 'failed'
   input?: string
   result?: string
+  questionState?: { index: number; answers: { choices: string[]; text: string }[] }
+  reviewToken?: string
   truncated?: boolean
 }
 
@@ -81,7 +86,10 @@ export async function streamChat(
   const res = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, prompt_id: promptId || null }),
+    body: JSON.stringify({ message, prompt_id: promptId || null, display: {
+      mode: appearance.mode, accent: appearance.accent, start: preferences.start,
+      end: preferences.end, compact: preferences.compact, collapsed: preferences.collapsed,
+    } }),
     signal,
   })
 

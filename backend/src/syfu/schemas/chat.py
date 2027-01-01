@@ -1,9 +1,25 @@
+from contextvars import ContextVar
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class Display(BaseModel):
+    mode: Literal["dark", "light", "system"]
+    accent: Literal["Periwinkle", "Mint", "Peach", "Rose"]
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    compact: bool
+    collapsed: bool
+
+
+display = ContextVar("display", default=None)
 
 
 class ChatRequest(BaseModel):
     """A single message sent to the assistant."""
 
+    display: Display | None = None
     message: str = Field(min_length=1, description="The user's message.")
     prompt_id: str | None = Field(
         default=None,

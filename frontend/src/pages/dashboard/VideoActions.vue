@@ -38,7 +38,7 @@ async function run(action: 'summary' | 'schedule', confirm?: string) {
 
 <template>
   <details class="border-t border-white/10 pt-2 text-sm">
-    <summary class="cursor-pointer text-sky-200">Summary, schedule & feedback</summary>
+    <summary class="cursor-pointer text-accent">Summary, schedule & feedback</summary>
     <fieldset class="grid gap-3 min-w-0 mt-3" :disabled="disabled || !!pending">
       <p v-if="summary" class="whitespace-pre-line">{{ summary }}</p>
       <template v-else>

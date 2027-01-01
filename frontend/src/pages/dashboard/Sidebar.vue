@@ -1,26 +1,27 @@
 <template>
   <aside
     v-motion
-    class="h-full flex flex-col bg-neutral-950 border-r border-white/10 overflow-hidden fixed top-0 bottom-0 left-0 z-40 w-full lg:static lg:h-full"
+    class="side-rail h-full grid grid-rows-[auto_minmax(0,1fr)_auto] bg-neutral-950 border-r border-white/10 overflow-hidden fixed top-0 bottom-0 left-0 z-40 w-full lg:static lg:h-full"
     :inert="isMobile && !mobileOpen"
     :initial="{ width: EXPANDED_W + 'px', x: '-100%' }"
     :animate="sidebarAnimate"
-    :transition="{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }"
+    :transition="{ duration: reducedMotion ? 0 : 0.28, ease: [0.32, 0.72, 0, 1] }"
   >
     <!-- Brand -->
-    <div class="flex items-center h-12 px-3 gap-3 border-b border-white/10 shrink-0">
+    <div class="flex items-center h-[var(--header)] px-4 gap-3 border-b border-white/10 shrink-0">
       <span class="w-8 h-8 shrink-0 flex items-center justify-center bg-accent text-black rounded-lg">
         <Icon name="sparkles" :size="16" />
       </span>
       <span
         v-motion
-        class="font-extrabold text-lg tracking-[0.3em] text-white sora whitespace-nowrap"
+         :transition="{ duration: reducedMotion ? 0 : 0.18 }"
+        class="font-extrabold text-lg tracking-[0.12em] text-white sora whitespace-nowrap"
         :animate="{ opacity: collapsed && !isMobile ? 0 : 1 }"
       >
         SYFU
       </span>
       <button
-        class="ml-auto lg:hidden w-7 h-7 flex items-center justify-center border border-white/20 text-white"
+        class="ml-auto lg:hidden w-7 h-7 flex items-center justify-center rounded-lg bg-neutral-900 text-white"
         aria-label="Close menu"
         @click.prevent="$emit('close')"
       >
@@ -29,18 +30,18 @@
     </div>
 
     <!-- Nav -->
-    <nav aria-label="Main" class="flex-1 overflow-y-auto px-2 py-3">
+    <nav v-glide="active" aria-label="Main" class="glide overflow-y-auto px-3 py-4">
       <section v-for="group in groups" :key="group.title" :aria-label="group.title"
         class="mb-3 last:mb-0">
-        <h2 v-if="!collapsed || isMobile" class="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-400">
+        <h2 v-if="!collapsed || isMobile" class="px-3 py-2 text-[10px] font-medium tracking-wide text-zinc-400">
           {{ group.title }}
         </h2>
         <hr v-else class="mx-3 mb-2 border-white/10" />
         <button v-for="item in group.items" :key="item.id"
           :aria-label="item.label" :title="item.label"
           :aria-current="active === item.id ? 'page' : undefined"
-          class="flex items-center w-full h-10 px-3 gap-3 cursor-pointer whitespace-nowrap"
-          style="border-radius: 8px"
+          class="nav-link"
+
           :class="active === item.id ? 'bg-accent/15 text-accent' : 'text-zinc-300 hover:bg-white/5 hover:text-white'"
           @click="onSelect(item.id)">
           <span class="relative w-5 shrink-0 flex justify-center">
@@ -57,7 +58,7 @@
     <!-- Collapse toggle (desktop only; mobile uses the close drawer) -->
     <div class="hidden lg:flex items-center px-3 h-11 shrink-0">
       <button
-        class="h-8 w-full flex items-center px-3 gap-3 border border-white/15 text-white hover:bg-neutral-800"
+        class="h-8 w-full flex items-center px-3 gap-3 rounded-lg text-zinc-400 hover:bg-neutral-800"
         :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
         @click.prevent="$emit('toggle')"
       >
@@ -68,7 +69,7 @@
           v-motion
           class="flex-1 text-left text-[12px] truncate whitespace-nowrap"
           :animate="{ opacity: collapsed ? 0 : 1 }"
-          :transition="{ duration: 0.18 }"
+          :transition="{ duration: reducedMotion ? 0 : 0.18 }"
         >
           Collapse
         </span>
@@ -79,11 +80,12 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { reducedMotion } from '../../lib/motion'
 import Icon from '../../components/Icon.vue'
 import { desktop } from '../../lib/desktop'
 
-const EXPANDED_W = 248
-const COLLAPSED_W = 72
+const EXPANDED_W = 232
+const COLLAPSED_W = 76
 
 interface NavItem {
   id: string
@@ -94,6 +96,7 @@ interface NavItem {
 const groups: { title: string; items: NavItem[] }[] = [
   { title: 'Overview', items: [
     { id: 'home', label: 'Home', icon: 'home' },
+    { id: 'youtube', label: 'YouTube', icon: 'play' },
     { id: 'analytics', label: 'Analytics', icon: 'analytics' },
   ] },
   { title: 'Planning', items: [
@@ -130,7 +133,7 @@ window.addEventListener('resize', onResize)
 onUnmounted(() => window.removeEventListener('resize', onResize))
 
 // Desktop: width animates between expanded/collapsed, x stays 0.
-// Mobile: fixed 248px drawer that slides in/out via x.
+// Mobile: fixed width drawer that slides in/out via x.
 const sidebarAnimate = computed(() => ({
   width: (isMobile.value || !props.collapsed ? EXPANDED_W : COLLAPSED_W) + 'px',
   x: isMobile.value ? (props.mobileOpen ? '0px' : '-100%') : '0px',

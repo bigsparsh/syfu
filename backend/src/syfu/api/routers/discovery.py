@@ -4,11 +4,12 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import unescape
+from typing import Annotated
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import urlopen
 
 from ddgs import DDGS
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import JSON, delete, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -168,9 +169,13 @@ def youtube_rows(query):
     return rows
 
 
+# Leave room for duplicates, hidden items and non-YouTube provider results.
+LIBRARY_LIMIT = 18
+
+
 def search(query):
     try:
-        videos = normalize(DDGS(timeout=6).videos(query, max_results=12), query)
+        videos = normalize(DDGS(timeout=6).videos(query, max_results=LIBRARY_LIMIT + 6), query)
         if videos:
             return videos
     except Exception:
@@ -215,7 +220,7 @@ def rank(videos, channels, ratings, previous):
     ordered = sorted(newest, key=score)
     # Leave room for topic matches alongside direct channel uploads.
     direct = [v for v in ordered if v.get("creator") and not v.get("latest") and not v.get("interest")]
-    return ([v for v in ordered if v not in direct[2:]] + direct[2:])[:6]
+    return ([v for v in ordered if v not in direct[2:]] + direct[2:])[:LIBRARY_LIMIT]
 
 
 def search_batch(interests, goals, channels, offset):
@@ -246,7 +251,10 @@ def mark_interest(item, interests):
 
 
 @router.post("/refresh")
-def refresh():
+def refresh(
+    topic: Annotated[list[str] | None, Query(max_length=24)] = None,
+    channel: Annotated[list[str] | None, Query(max_length=12)] = None,
+):
     with Session(database.db) as session:
         feed = get_feed(session)
         if not feed.enabled:
@@ -255,10 +263,19 @@ def refresh():
         revision, offset = feed.revision, feed.offset
     goals = [g.split(" · ", 1)[1] for g in state["goals"]]
     channels = state["channels"]
-    batch = search_batch(state["interests"], goals, channels, offset)
+    chosen = list(dict.fromkeys(topic or []))
+    creators = list(dict.fromkeys(channel or []))
+    if not set(chosen).issubset(state["interests"] + goals) or not set(creators).issubset(channels):
+        raise HTTPException(422, "Choose saved interests, learning goals or channels.")
+    custom = bool(chosen or creators)
+    if custom:
+        batch = list(dict.fromkeys(chosen + creators))
+        selected = creators
+    else:
+        batch = search_batch(state["interests"], goals, channels, offset)
+        selected = (channels * 2)[offset % len(channels):][:min(3, len(channels))] if channels else []
     if not batch:
         raise HTTPException(422, "Add an interest or channel first.")
-    selected = (channels * 2)[offset % len(channels):][:min(3, len(channels))] if channels else []
     checks = [pool.submit(uploads, name) for name in selected]
     groups = list(pool.map(search, batch))
     channel_rows = [job.result() for job in checks]
@@ -287,7 +304,8 @@ def refresh():
                     else:
                         mark_interest(item, state["interests"])
                     candidates[item["id"]] = item
-        feed.offset += 1
+        if not custom:
+            feed.offset += 1
         feed.revision += 1
         if candidates:
             feed.picks = rank(candidates.values(), channels, ratings, previous)
@@ -301,6 +319,19 @@ def refresh():
         return result
 
 
+@router.get("/history")
+def history():
+    """Only explicit SYFU ratings, newest first. Old ratings may lack metadata."""
+    with Session(database.db) as session:
+        profile = session.get(Learning, 1)
+        return [
+            dict(video=r.get("video") or dict(id=r["id"], title="Video " + r["id"],
+                 duration="", channel=r["channel"], reason=r["reason"]),
+                 useful=r["weight"] > 0, ratedAt=r.get("ratedAt"))
+            for r in (profile.ratings if profile else [])
+        ]
+
+
 @router.post("/watch/{key}")
 def watch(key: str, weight: int):
     if weight not in (-1, 1):
@@ -310,6 +341,7 @@ def watch(key: str, weight: int):
         item = find_video(feed, key)
         profile = learning(session)
         profile.ratings = [dict(id=key, weight=weight, reason=item["reason"],
+                                video=item, ratedAt=datetime.now(timezone.utc).isoformat(),
                                 channel=item["channel"].casefold().lstrip("@")), *profile.ratings[:199]]
         feed.picks = [v for v in feed.picks if v["id"] != key]
         feed.saved = [v for v in feed.saved if v["id"] != key]

@@ -13,139 +13,48 @@ export interface GanttRow {
 </script>
 
 <template>
-  <div class="flex flex-col h-full min-h-0 bg-neutral-950">
-    <!-- Body -->
-    <div class="relative flex-1 min-h-0 overflow-auto" @mouseleave="hideTooltip">
-      <div class="flex items-stretch">
-        <!-- left gutter: labels -->
-        <div class="sticky left-0 z-20 self-stretch w-[38%] max-w-[164px] shrink-0 bg-neutral-950 border-r border-white/15">
-          <div class="h-7 border-b border-white/15"></div>
-          <div
-            v-for="row in rows"
-            :key="row.id"
-            class="flex flex-col justify-center pr-3 pl-4"
-            :style="{ height: rowHeight + 'px' }"
-          >
-            <span class="flex items-center gap-1.5 min-w-0">
-              <span
-                class="w-1.5 h-1.5 inline-block shrink-0"
-                :class="row.kind === 'workday' ? 'bg-white/40' : 'bg-white'"
-              ></span>
-              <span class="text-[11px] text-white truncate font-medium">{{ row.title }}</span>
-            </span>
-            <span class="pl-3 text-[9px] text-zinc-500 tabular-nums">{{ row.detail }}</span>
-          </div>
-        </div>
-
-        <!-- right: ruler + lanes -->
-        <div class="flex-1 min-w-0 px-4">
-          <!-- ruler -->
-          <div ref="ruler" class="sticky top-0 z-10 h-7 border-b border-white/15 bg-neutral-950">
-            <div
-              v-for="hour in hours"
-              :key="hour"
-              class="absolute top-0 h-full flex flex-col justify-center w-0"
-              :style="{ left: hourLeft(hour) + 'px' }"
-            >
-              <span class="text-[9px] self-center text-zinc-500 tabular-nums">{{ formatHour(hour) }}</span>
-            </div>
-          </div>
-
-          <!-- lanes -->
-          <div class="relative">
-            <div
-              v-for="row in rows"
-              :key="row.id"
-              class="relative"
-              :style="{ height: rowHeight + 'px' }"
-            >
-              <div
-                v-for="hour in hours"
-                :key="hour"
-                class="absolute top-0 bottom-0 border-l border-white/[0.06]"
-                :style="{ left: hourLeft(hour) + 'px' }"
-              ></div>
-
-              <div
-                v-motion
-                class="absolute top-1/2 -translate-y-1/2 flex items-center cursor-pointer overflow-hidden"
-                :class="barClass(row)"
-                :style="{
-                  left: barLeftPx(row) + 'px',
-                  width: barWidthPx(row) + 'px',
-                  height: markerH + 'px',
-                }"
-                :initial="{ width: '0px' }"
-                :animate="{ width: barWidthPx(row) + 'px' }"
-                :transition="{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.1 }"
-                @mouseenter="onHover(row, $event)"
-                @mousemove="onMove($event)"
-              >
-                <span
-                  v-if="barWidthPx(row) > 104"
-                  class="px-2 text-[9px] font-semibold truncate"
-                  :class="row.kind === 'workday' ? 'text-white/75' : 'text-black'"
-                >
-                  {{ row.title }}
-                </span>
-              </div>
-            </div>
-
-            <!-- now marker -->
-            <div
-              v-if="nowLeft !== null"
-              class="absolute top-0 bottom-0 w-px bg-white z-10 pointer-events-none"
-              :style="{ left: nowLeft + 'px' }"
-            >
-              <span class="absolute -top-0.5 -translate-x-1/2 text-[9px] bg-white text-black px-1">now</span>
-            </div>
-          </div>
-        </div>
-      </div>
+  <section class="timeline" :style="{ '--inset-track': inset + 'px' }" aria-label="Schedule timeline">
+    <div class="axis-name">Schedule</div>
+    <div class="track axis" ref="ruler">
+      <time v-for="hour in hours" :key="hour" :style="{ left: tickPosition(hour) }">{{ formatTime(hour) }}</time>
     </div>
-
-    <!-- Legend -->
-    <div class="flex flex-wrap items-center gap-2 px-2 py-2 border-t border-white/15 shrink-0">
-      <div v-for="item in legend" :key="item.label" class="flex items-center gap-1.5">
-        <span class="w-2.5 h-2.5 inline-block" :class="item.cls"></span>
-        <span class="text-[9px] uppercase tracking-wider text-zinc-400">{{ item.label }}</span>
+    <template v-for="row in rows" :key="row.id">
+      <div v-actions="row.id" class="lane-label" :title="row.title">
+        <strong class="truncate">{{ row.title }}</strong>
+        <small>{{ row.detail }}</small>
       </div>
-      <span class="ml-auto text-[9px] uppercase tracking-wider text-zinc-500 tabular-nums">
-        {{ rangeLabel }} · hover for details
-      </span>
-    </div>
-
-    <!-- Tooltip -->
-    <div
-      v-if="hover.row"
-      class="fixed z-50 w-64 pointer-events-none bg-white text-black border border-black p-3"
-      :style="{ left: tipX() + 'px', top: tipY() + 'px' }"
-    >
-      <div class="flex items-start justify-between gap-2">
-        <h3 class="text-[12px] font-bold leading-tight">{{ hover.row.title }}</h3>
-        <span class="shrink-0 mt-0.5 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-widest bg-black text-white">
-          {{ hover.row.kind === 'workday' ? 'Workday' : 'Slot' }}
-        </span>
+      <div class="track lane" v-actions="row.id">
+        <i v-for="hour in hours" :key="hour" :style="{ left: position(hour) }"></i>
+        <button class="interval" :class="row.kind" :aria-label="row.title + ' ' + row.detail"
+          :aria-expanded="expanded === row.id" :title="[row.title,row.detail,row.desc].filter(Boolean).join(' · ')"
+          :style="{ left: position(row.start), width: positionWidth(row) }"
+          @click="expanded = expanded === row.id ? null : row.id">
+        </button>
+        <i v-if="current !== null" class="now" :style="{ left: position(current) }"></i>
       </div>
-      <p class="mt-1 text-[10px] tabular-nums text-zinc-700">{{ hover.row.detail }}</p>
-      <p v-if="hover.row.desc" class="mt-1.5 text-[11px] leading-snug text-zinc-600">{{ hover.row.desc }}</p>
-    </div>
-  </div>
+      <div v-actions="row.id" v-if="expanded === row.id" class="lane-details">
+        <strong>{{ row.title }}</strong> · {{ row.detail }}
+        <p v-if="row.desc">{{ row.desc }}</p>
+      </div>
+    </template>
+    <footer>
+      <span v-if="rows.some(r => r.kind === 'workday')"><b class="workday"></b>Working day</span>
+      <span v-if="rows.some(r => r.kind === 'slot')"><b class="slot"></b>Time slot</span>
+      <span v-if="current !== null" class="ml-auto">Now {{ formatTime(current) }}</span>
+    </footer>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, onMounted, onUnmounted, ref } from 'vue'
-
-const props = withDefaults(defineProps<{ rows: GanttRow[]; showNow?: boolean }>(), {
-  showNow: true,
-})
-
-const rowHeight = 46
-const markerH = 14
+import { vActions } from './itemActions'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+const props = withDefaults(defineProps<{ rows: GanttRow[]; showNow?: boolean }>(), { showNow: true })
+const expanded = ref<string | null>(null)
 const ruler = ref<HTMLElement>()
+const inset = 28
 const contentW = ref(0)
 const observer = new ResizeObserver(([entry]) => {
-  if (entry) contentW.value = entry.contentRect.width
+  if (entry) contentW.value = Math.max(0, entry.contentRect.width - inset * 2)
 })
 onMounted(() => observer.observe(ruler.value!))
 onUnmounted(() => observer.disconnect())
@@ -163,29 +72,21 @@ const timelineEnd = computed(() =>
 )
 
 const spanMinutes = computed(() => Math.max(60, timelineEnd.value - timelineStart.value))
-const pxPerMin = computed(() => contentW.value / spanMinutes.value)
-
 const hours = computed(() => {
-  const list: number[] = []
-  const step = 60 * Math.ceil(spanMinutes.value / 60 / Math.max(1, Math.floor(contentW.value / 42)))
-  for (let minute = timelineStart.value; minute < timelineEnd.value; minute += step) {
-    list.push(minute)
+  const span = spanMinutes.value / 60
+  const maxTicks = Math.max(1, Math.floor(contentW.value / 63))
+  const step = Math.ceil(span / maxTicks)
+  const list = [timelineStart.value]
+  for (let h = step; h <= span - Math.ceil(span / maxTicks); h += step) {
+    list.push(timelineStart.value + h * 60)
   }
-  if (timelineEnd.value - list[list.length - 1]! < step / 2 && list.length > 1) list.pop()
   list.push(timelineEnd.value)
   return list
 })
-
-const hourLeft = (minute: number) => (minute - timelineStart.value) * pxPerMin.value
-const barLeftPx = (row: GanttRow) => (row.start - timelineStart.value) * pxPerMin.value
-const barWidthPx = (row: GanttRow) =>
-  Math.min(contentW.value - barLeftPx(row), Math.max(2, (row.end - row.start) * pxPerMin.value))
-
-function formatHour(minute: number): string {
-  const hour = Math.floor(minute / 60) % 24
-  const h = hour % 12 === 0 ? 12 : hour % 12
-  return h + (hour >= 12 ? 'p' : 'a')
-}
+const tickPosition = (minute: number) =>
+  inset + (minute - timelineStart.value) * contentW.value / spanMinutes.value + 'px'
+const position = (minute: number) => 100 * (minute - timelineStart.value) / spanMinutes.value + '%'
+const positionWidth = (row: GanttRow) => 100 * (row.end - row.start) / spanMinutes.value + '%'
 
 function formatTime(minute: number): string {
   const hour = Math.floor(minute / 60) % 24
@@ -193,60 +94,79 @@ function formatTime(minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(mins).padStart(2, '0')}`
 }
 
-const rangeLabel = computed(
-  () => `${formatTime(timelineStart.value)} – ${formatTime(timelineEnd.value)}`,
-)
-
-function barClass(row: GanttRow): string {
-  return row.kind === 'workday'
-    ? 'bg-white/[0.08] border border-white/30'
-    : 'bg-white'
-}
-
-const legend = [
-  { label: 'Working day', cls: 'bg-white/10 border border-white/30' },
-  { label: 'Time slot', cls: 'bg-white' },
-]
-
-// ---------------------------------------------------------------------------
-// Tooltip
-// ---------------------------------------------------------------------------
-const hover = reactive<{ row: GanttRow | null; x: number; y: number }>({
-  row: null,
-  x: 0,
-  y: 0,
-})
-
-function onHover(row: GanttRow, event: MouseEvent) {
-  hover.row = row
-  onMove(event)
-}
-
-function onMove(event: MouseEvent) {
-  hover.x = event.clientX
-  hover.y = event.clientY
-}
-
-function hideTooltip() {
-  hover.row = null
-}
-
-function tipX(): number {
-  return Math.min(hover.x + 16, (window?.innerWidth ?? 1024) - 276)
-}
-
-function tipY(): number {
-  return Math.max(hover.y - 8 - 150, 8)
-}
-
-// ---------------------------------------------------------------------------
-// Current-time marker
-// ---------------------------------------------------------------------------
-const nowLeft = computed<number | null>(() => {
-  if (!props.showNow) return null
-  const now = new Date()
-  const minute = now.getHours() * 60 + now.getMinutes()
-  if (minute < timelineStart.value || minute > timelineEnd.value) return null
-  return (minute - timelineStart.value) * pxPerMin.value
+const now = ref(new Date())
+const timer = setInterval(() => { now.value = new Date() }, 30000)
+onUnmounted(() => clearInterval(timer))
+const current = computed(() => {
+  const minute = now.value.getHours() * 60 + now.value.getMinutes()
+  return props.showNow && minute >= timelineStart.value && minute <= timelineEnd.value ? minute : null
 })
 </script>
+
+<style scoped>
+.timeline {
+  display: grid;
+  grid-template-columns: clamp(105px, 22%, 220px) minmax(0, 1fr);
+  align-content: start;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  overflow-y: auto;
+  max-height: min(55dvh, 540px);
+}
+.axis-name, .lane-label {
+  padding: 12px clamp(8px, 1.2vw, 20px);
+  border-right: 1px solid var(--divider);
+}
+.axis-name, .axis {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--color-zinc-400);
+  font-size: 12px;
+}
+.track { min-width: 0 }
+.lane { margin-inline: var(--inset-track) }
+.axis time, .lane-label small, footer {
+  font: 12px/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.axis time {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.lane-label { display: grid; gap: 3px; font-size: 14px }
+.lane-label small { color: var(--color-zinc-400) }
+.lane, .lane-label, footer { border-top: 1px solid var(--divider) }
+.lane { position: relative; min-height: 52px }
+.lane i { position: absolute; inset-block: 0; width: 1px; background: var(--divider); pointer-events: none }
+.lane .now { background: var(--color-accent); width: 2px }
+.interval {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 3px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.interval:is(:hover,[aria-expanded=true]) { outline: 2px solid var(--color-accent); outline-offset: 2px }
+.workday {
+  border: 1px solid var(--stroke);
+  background: repeating-linear-gradient(-45deg, var(--control) 0 4px, var(--divider) 4px 5px);
+}
+.slot { background: var(--color-accent) }
+footer, .lane-details { grid-column: 1 / -1; padding: 12px 16px }
+.lane-details { background: var(--control) }
+footer { display: flex; gap: 12px; flex-wrap: wrap; color: var(--color-zinc-400) }
+footer span { display: inline-flex; align-items: center; gap: 6px }
+footer b { width: 10px; height: 10px; border-radius: 3px }
+@media(max-width: 600px) {
+  .lane-label small, .axis time, footer { font-size: 11px }
+  .lane-label { font-size: 13px }
+}
+</style>

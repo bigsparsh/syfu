@@ -40,7 +40,7 @@ async function submit() {
     >
       <form @submit.prevent="submit">
         <h2>{{ heading || label }}</h2>
-        <fieldset :disabled="busy" class="grid gap-4 min-w-0">
+        <fieldset :disabled="busy" class="field-grid">
           <slot />
           <p role="alert" v-if="error" class="text-red-300">{{ error }}</p>
           <div class="flex justify-end gap-2">

@@ -1,34 +1,35 @@
 <template>
-  <div class="flex flex-col gap-3">
-    <div class="flex flex-wrap gap-2">
-      <ActionForm
-        v-for="p in [undefined, ...(selected ? [selected] : [])]"
-        :key="p?.id || 'new'"
-        :label="p ? 'Edit project' : 'New project'"
-        :action="() => save(p)"
-        @open="start(p)"
-        @saved="load"
-      >
-        <label>Title<input required maxlength="40" v-model.trim="draft.title" /></label>
-        <label>Description<textarea maxlength="250" v-model="draft.description" /></label>
-        <label
-          >Development model<select v-model="draft.sdlcModel">
-            <option v-for="(label, id) in MODEL_LABELS" :key="id" :value="id">{{ label }}</option>
-          </select></label
+  <div class="project-grid" data-item-group>
+    <div class="flex flex-wrap gap-2" v-actions>
+      <ItemMenu v-for="p in [undefined, ...(selected ? [selected] : [])]"
+        :key="p?.id || 'new'" label="Project" :inline="!p">
+        <ActionForm
+          :label="p ? 'Edit project' : 'New project'"
+          :action="() => save(p)"
+          @open="start(p)"
+          @saved="load"
         >
-        <label><input type="checkbox" v-model="draft.aiTickets" /> AI tickets</label>
-      </ActionForm>
-      <ActionForm
-        v-if="selected"
-        label="Delete project"
-        remove
-        :action="() => deleteProjects([selected!.id])"
-        @saved="load"
-        >Delete {{ selected.title }} and its points and saved research? Tasks and agendas will be
-        unassigned.</ActionForm
-      >
+          <label>Title<input required maxlength="40" v-model.trim="draft.title" /></label>
+          <label>Description<textarea maxlength="250" v-model="draft.description" /></label>
+          <label
+            >Development model<select v-model="draft.sdlcModel">
+              <option v-for="(label, id) in MODEL_LABELS" :key="id" :value="id">{{ label }}</option>
+            </select></label
+          >
+          <label><input type="checkbox" v-model="draft.aiTickets" /> AI tickets</label>
+        </ActionForm>
+        <ActionForm
+          v-if="p"
+          label="Delete project"
+          remove
+          :action="() => deleteProjects([selected!.id])"
+          @saved="load"
+          >Delete {{ p.title }} and its points and saved research? Tasks and agendas will be
+          unassigned.</ActionForm
+        >
+      </ItemMenu>
     </div>
-    <div class="h-full w-full flex flex-col bg-neutral-950 border border-white/15 min-h-0">
+    <div class="collection flex flex-col min-h-0">
       <!-- Toolbar -->
       <div class="h-12 flex items-center gap-3 px-3 border-b border-white/15 shrink-0">
         <Icon name="projects" :size="15" class="text-white" />
@@ -81,10 +82,10 @@
       </div>
 
       <!-- Master / detail -->
-      <div v-else class="flex-1 min-h-0 flex flex-col lg:flex-row">
+      <div v-else class="project-detail flex-1 min-h-0">
         <!-- project menu -->
         <aside
-          class="w-full lg:w-72 shrink-0 flex flex-col border-b lg:border-b-0 lg:border-r border-white/15 min-h-0 max-h-56 lg:max-h-none"
+          class="w-full shrink-0 flex flex-col border-b lg:border-b-0 lg:border-r border-white/15 min-h-0 max-h-56 lg:max-h-none"
         >
           <div class="flex-1 overflow-y-auto min-h-0">
             <button
@@ -92,7 +93,8 @@
               :key="project.id"
               class="w-full text-left px-3 py-2.5 border-b border-white/[0.08] transition-colors"
               :class="project.id === selectedId ? 'bg-accent text-black' : 'text-white hover:bg-white/5'"
-              @click="selectedId = project.id"
+              :aria-pressed="project.id === selectedId"
+              v-actions="() => selectedId = project.id" @click="selectedId = project.id"
             >
               <span class="flex items-center gap-2">
                 <span class="min-w-0 truncate text-[12px] font-semibold">{{ project.title }}</span>
@@ -114,7 +116,7 @@
         </aside>
 
         <!-- selected project -->
-        <section v-if="selected" class="flex-1 min-w-0 min-h-0 flex flex-col">
+        <section v-actions="() => {}" v-if="selected" v-reveal="selectedId" class="flex-1 min-w-0 min-h-0 flex flex-col">
           <div class="px-4 py-3 border-b border-white/15 shrink-0">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="text-lg font-bold text-white sora">{{ selected.title }}</h3>
@@ -183,6 +185,8 @@
 </template>
 
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'

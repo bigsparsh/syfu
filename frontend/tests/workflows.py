@@ -25,6 +25,12 @@ def workflows(page, base):
     dialog = page.get_by_role("dialog")
 
     def click(label):
+        if label.startswith(("Edit ", "Delete ")) or label in ("Create task", "Remove", "Hide"):
+            kind = {"Create task": "Research", "Remove": "Video", "Hide": "Video"}.get(
+                label, label.split()[-1].title())
+            page.get_by_role("button", name=kind + " actions", exact=True).click()
+            page.get_by_role("menuitem", name=label, exact=True).click()
+            return
         page.get_by_role("button", name=label, exact=True).click()
 
     def fill(label, text):
@@ -66,7 +72,18 @@ def workflows(page, base):
     expect(page.get_by_role("heading", name="Beta")).to_be_visible()
     points()
     click("Agendas")
+    page.emulate_media(reduced_motion="no-preference")
+    page.get_by_role("tab", name="Monthly").click()
+    expect(page.get_by_role("tab", name="Monthly")).to_have_attribute("aria-selected", "true")
+    assert page.locator(".periods").evaluate("""el => el.getAnimations({subtree:true})
+        .some(a => a.effect.pseudoElement === '::after')""")
+    page.emulate_media(reduced_motion="reduce")
+    page.get_by_role("tab", name="Weekly").click()
+    page.wait_for_timeout(300)
+    assert not page.locator(".periods").evaluate("el => el.getAnimations({subtree:true}).length")
     click("New agenda")
+    assert page.get_by_role("dialog").evaluate("el => getComputedStyle(el).animationName === 'none'")
+    page.emulate_media(reduced_motion="no-preference")
     fill("Title", "Publish")
     fill("Description", "Release")
     dialog.get_by_label("Project").select_option(label="Beta")
@@ -75,6 +92,17 @@ def workflows(page, base):
     dialog.get_by_label("Period").select_option("monthly")
     save()
     expect(page.get_by_text("monthly Beta")).to_be_visible()
+    expect(page.get_by_role("tab", name="Monthly")).to_have_attribute("aria-selected", "true")
+    page.get_by_role("tab", name="Weekly").click()
+    expect(page.get_by_text("Publish", exact=True)).to_have_count(0)
+    page.keyboard.press("End")
+    click("New agenda")
+    expect(dialog.get_by_label("Period")).to_have_value("yearly")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+k")
+    dialog.get_by_label("Search workspace").fill("Publish")
+    dialog.get_by_role("button", name="Publish agendas").click()
+    expect(page.get_by_role("tab", name="Monthly")).to_have_attribute("aria-selected", "true")
     points()
     click("Tasks")
     click("New")
@@ -113,6 +141,39 @@ def workflows(page, base):
         click("Find videos")
         expect(page.get_by_text("Recent", exact=True)).to_be_visible()
         expect(page.get_by_text("Earlier", exact=True)).to_be_visible()
+        page.set_viewport_size({"width": 1920, "height": 690})
+        page.reload()
+        expect(page.get_by_role("article").first).to_be_visible()
+        assert page.evaluate("""() => {
+            const scroller = document.querySelector('.workspace-content')
+            const content = document.querySelector('[data-page="home"]')
+            window.scrollTo(0, 100)
+            scroller.scrollTop = 100
+            return window.scrollY === 0 && document.documentElement.scrollHeight === innerHeight
+                && scroller.scrollTop > 0 && scroller.clientWidth - content.clientWidth <= 60
+        }""")
+        page.set_viewport_size({"width": 1280, "height": 800})
+        click("YouTube")
+        click("Find recommendations for")
+        page.get_by_role("checkbox", name="Math", exact=True).check()
+        page.get_by_role("checkbox", name="Publish", exact=True).check()
+        page.get_by_role("checkbox", name="3Blue1Brown", exact=True).check()
+        provider.return_value.videos.reset_mock()
+        click("Find videos")
+        expect(page.get_by_role("button", name="Find videos")).to_be_enabled()
+        assert sorted(c.args[0] for c in provider.return_value.videos.call_args_list) == ["3Blue1Brown", "Math", "Publish"]
+        click("Remove topic Publish")
+        click("Remove channel 3Blue1Brown")
+        provider.return_value.videos.reset_mock()
+        click("Find videos")
+        expect(page.get_by_role("button", name="Find videos")).to_be_enabled()
+        assert [call.args[0] for call in provider.return_value.videos.call_args_list] == ["Math"]
+        page.get_by_label("Search this list").fill("matrix")
+        expect(page.get_by_role("article")).to_have_count(1)
+        click("Clear filters")
+        page.get_by_label("Upload age").select_option(label="Recent")
+        expect(page.get_by_role("article")).to_have_count(1)
+        click("Clear filters")
         page.get_by_label("Newest first").check()
         expect(page.get_by_role("article").first).to_contain_text("Vector basics")
         expect(page.get_by_role("article").first.locator("img")).to_have_count(0)
@@ -123,12 +184,15 @@ def workflows(page, base):
         expect(page.get_by_role("article")).to_have_count(1)
         page.get_by_label("My channels only").uncheck()
         expect(page.get_by_role("article")).to_have_count(2)
-        page.get_by_role("article").filter(has_text="Vector basics").get_by_text("Save video").click()
+        page.get_by_role("article").filter(has_text="Vector basics").get_by_role("button", name="Video actions").click()
+        page.get_by_role("menuitem", name="Save video").click()
         expect(page.get_by_text("Watch later (1)")).to_be_visible()
         click("Hide")
         expect(page.get_by_text("Matrix basics", exact=False)).to_have_count(0)
         page.reload()
         click("Watch later (1)")
+        page.get_by_label("Time available").select_option(label="15 minutes")
+        expect(page.get_by_text("1 video · 10m")).to_be_visible()
         page.get_by_text("Summary, schedule & feedback").click()
         with patch("syfu.provider.read_key", return_value="test"), patch(
             "syfu.api.routers.videos.genai.Client"
@@ -148,6 +212,28 @@ def workflows(page, base):
         page.get_by_text("Summary, schedule & feedback").click()
         click("Useful")
         expect(page.get_by_text("Feedback saved.", exact=False)).to_be_visible()
+        click("Rated (1)")
+        expect(page.get_by_role("article")).to_have_count(1)
+        page.get_by_label("Useful only").check()
+        expect(page.get_by_role("article")).to_contain_text("Useful")
+        provider.return_value.videos.return_value = [
+            dict(title=f"Math lesson {i}", content=f"https://youtu.be/{i:011d}", duration="12:10")
+            for i in range(24)
+        ]
+        click("For you")
+        click("Find videos")
+        expect(page.get_by_role("article")).to_have_count(18)
+        for width in (1920, 1024, 390, 320):
+            page.set_viewport_size({"width": width, "height": 850})
+            assert page.locator(".video-library").evaluate("""el => {
+                const fields = [...el.querySelectorAll('#topic-toggle,select,input[type=search]')]
+                const rects = fields.map(f => f.getBoundingClientRect())
+                return rects.length === 4 && rects.every(r => r.width <= 360 && r.right <= innerWidth)
+                    && Math.abs(rects[2].top - rects[3].top) < 2 && el.scrollWidth <= el.clientWidth
+            }""")
+        page.set_viewport_size({"width": 1280, "height": 800})
+        click("Home")
+        expect(page.get_by_role("article")).to_have_count(3)
         click("Settings")
         page.get_by_role("link", name="Videos & interests").click()
         click("Reset viewing feedback (1)")
@@ -163,6 +249,12 @@ def workflows(page, base):
         expect(page.get_by_text("Find videos")).to_have_count(0)
     click("Timetable")
     click("Quarters")
+    expect(page.locator(".progress-track")).to_have_count(8)
+    assert page.locator(".progress-track").evaluate_all("""bars => bars.every(el => {
+        const css = getComputedStyle(el)
+        return css.appearance === 'none' && parseFloat(css.borderRadius) >= el.clientHeight / 2
+            && el.clientHeight === 8 && el.hasAttribute('aria-label')
+    })""")
     page.get_by_label("Quarter date").fill("2096-02-03")
     click("Quarter settings")
     page.get_by_label("Q1 name").fill("Deep work")
@@ -195,10 +287,14 @@ def workflows(page, base):
     fill("To", "10:00")
     dialog.get_by_label("Write docs").check()
     save()
-    click("Edit slot")
+    page.locator(".interval.slot").click(button="right")
+    page.get_by_role("menuitem", name="Edit slot").click()
     expect(dialog.get_by_label("Write docs")).to_be_checked()
     fill("Title", "Focus")
     save()
+    page.locator(".interval.slot").click()
+    expect(page.locator(".lane-details")).to_contain_text("Focus")
+    page.locator(".interval.slot").click()
     click("Home")
     expect(page.get_by_text("Focus", exact=False).first).to_be_visible()
     page.set_viewport_size({"width":390,"height":844})
@@ -214,6 +310,7 @@ def workflows(page, base):
     click("Projects")
     delete("project")
     expect(page.get_by_text("No projects yet.")).to_be_visible()
+    import json
     # Finish a synthetic tool call after the user has switched views.
     requests = []
     page.route("**/api/chat/stream", lambda route: requests.append(route))
@@ -229,6 +326,9 @@ def workflows(page, base):
     requests[0].fulfill(content_type="application/x-ndjson", body="\n".join([
         '{"type":"tool","id":"call1","name":"create_tasks","phase":"running","input":"Sample input"}',
         '{"type":"tool","id":"call1","name":"create_tasks","phase":"done","result":"Task saved"}',
+        json.dumps(dict(type="tool", id="card", name="propose_action", phase="done",
+                        reviewToken="mock", result=json.dumps(dict(action="create_note",
+                        params=dict(title="Example", body="Review before saving"))))),
         '{"type":"token","text":"Your task is ready"}',
         '{"type":"done","prompt_id":"test"}'
     ]))
@@ -238,8 +338,79 @@ def workflows(page, base):
     expect(page.locator("textarea")).to_be_visible()
     expect(page.get_by_text("Your task is ready")).to_be_visible()
     expect(page.get_by_label("Unread chat reply")).to_have_count(0)
+    page.locator("summary").filter(has_text="create_tasks").click()
     expect(page.get_by_text("Task saved",exact=True)).to_be_visible()
     expect(page.get_by_text("Sample input",exact=True)).to_be_visible()
+    reviews = []
+    def approve(route):
+        reviews.append(route.request.post_data_json)
+        route.fulfill(json={"completed": True})
+    page.route("**/api/chat/review", approve)
+    expect(page.get_by_role("button", name="Approve and run")).to_be_visible()
+    assert not reviews
+    click("Approve and run")
+    expect(page.get_by_role("log", name="Conversation").get_by_text("Completed", exact=True)).to_be_visible()
+    assert len(reviews) == 1 and reviews[0]["command"]["action"] == "create_note"
+    page.locator(".chat-composer textarea").fill("Help me plan")
+    with page.expect_request("**/api/chat/stream"):
+        click("Send")
+    questions = [dict(question="Choose a day", kind="single", options=["Monday","Tuesday"]),
+                 dict(question="Which topics?", kind="multiple", options=["Music","Reading"]),
+                 dict(question="Any constraints?", kind="text", options=[])]
+    requests[-1].fulfill(content_type="application/x-ndjson", body="\n".join([
+        json.dumps(dict(type="tool", id="ask", name="ask_user", phase="done",
+                        result=json.dumps(dict(questions=questions)))),
+        json.dumps(dict(type="done", prompt_id="test"))]))
+    page.get_by_label("Tuesday",exact=True).check()
+    click("Next")
+    page.get_by_label("Music",exact=True).check()
+    page.get_by_label("Reading",exact=True).check()
+    click("Tasks")
+    expect(page.get_by_text("From chat", exact=True)).to_be_visible()
+    page.go_back()
+    expect(page.get_by_label("Music",exact=True)).to_be_checked()
+    click("Back")
+    expect(page.get_by_label("Tuesday",exact=True)).to_be_checked()
+    click("Next")
+    click("Next")
+    page.get_by_label("Your answer",exact=True).fill("After dinner")
+    with page.expect_request("**/api/chat/stream") as answer:
+        click("Send answers")
+    assert "Music, Reading" in answer.value.post_data_json["message"]
+    assert "After dinner" in answer.value.post_data_json["message"]
+    assert answer.value.post_data_json["prompt_id"] == "test"
+    requests[-1].fulfill(content_type="application/x-ndjson", body='{"type":"token","text":"Plan ready"}\n{"type":"done","prompt_id":"test"}\n')
+    expect(page.get_by_text("Plan ready",exact=True)).to_be_visible()
+    page.locator("textarea").fill("Long conversation test")
+    with page.expect_request("**/api/chat/stream"):
+        click("Send")
+    import json
+    requests[-1].fulfill(content_type="application/x-ndjson", body="\n".join([
+        json.dumps(dict(type="token", text="Long reply paragraph.\n\n" * 120)),
+        json.dumps(dict(type="done", prompt_id="test")),
+    ]))
+    expect(page.get_by_role("button", name="Send", exact=True)).to_be_visible()
+    log = page.get_by_role("log", name="Conversation")
+    for width, height in [(1440, 800), (1280, 650), (390, 740), (320, 520)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_function("""() => {
+            const editor = document.querySelector('.chat-composer textarea')
+            if (!editor) return false
+            const bounds = editor.closest('.chat-grid').getBoundingClientRect()
+            return [editor, editor.nextElementSibling].every(el => {
+                const r = el.getBoundingClientRect()
+                return r.height > 0 && r.bottom <= Math.min(innerHeight, bounds.bottom) &&
+                    r.top >= Math.max(0,bounds.top) && r.left >= 0 && r.right <= innerWidth &&
+                    el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+            })
+        }""", timeout=5000)
+        assert log.evaluate("""el => {
+            el.scrollTop = 0
+            if (el.clientHeight < 70 || el.scrollTop !== 0) return false
+            el.scrollTop = el.scrollHeight
+            return el.scrollTop > 100 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+        }""")
+    page.set_viewport_size({"width":1280, "height":800})
     page.go_forward()
     expect(page.get_by_text("From chat", exact=True)).to_be_visible()
     click("Memory")
@@ -295,7 +466,15 @@ def workflows(page, base):
         body='{"type":"token","text":"Source material"}\n{"type":"done","prompt_id":"test"}\n'))
     page.locator("textarea").fill("Research")
     click("Send")
-    page.get_by_role("button",name="Save to project").last.click()
+    message = page.get_by_role("log").get_by_text("Source material", exact=True)
+    message.click(button="right")
+    expect(page.get_by_role("menuitem", name="Copy message")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(page.get_by_role("menuitem", name="Save to project")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    message.click(button="right")
+    page.get_by_role("menuitem",name="Save to project").click()
     dialog.get_by_label("Project",exact=True).select_option(label="Sources")
     fill("Research title","Reference")
     save()
@@ -383,7 +562,7 @@ def check_widths(page, base):
     failures = []
     for width in [320,390,1024,1366]:
         page.set_viewport_size({"width":width,"height":800})
-        for name in "home tasks agendas projects timetable chat memory settings suggestions analytics".split():
+        for name in "home tasks agendas projects timetable chat memory settings suggestions analytics youtube".split():
             page.goto(base + "/#/dashboard/" + name)
             expect(page.locator("h1").first).to_have_text(name, ignore_case=True)
             page.wait_for_timeout(300)
@@ -397,6 +576,10 @@ def check_widths(page, base):
                     .filter(c=>c.getBoundingClientRect().right>el.getBoundingClientRect().right+1)
                     .slice(0,4).map(c=>c.tagName+' '+c.className)]
             }""")
+            if name == "timetable" and page.locator(".axis").count():
+                assert page.locator(".axis time").evaluate_all("""ticks => ticks.length >= 2 &&
+                    ticks.every((tick,i) => tick.clientHeight <= 21 &&
+                      (!i || tick.getBoundingClientRect().left > ticks[i-1].getBoundingClientRect().right))""")
             if problem:
                 failures.append((width,name,problem))
     assert not failures, failures

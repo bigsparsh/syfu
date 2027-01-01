@@ -68,10 +68,12 @@ async function quit() {
       Chat sends your requests and relevant memories to Gemini. Leave the key blank to keep your current
       credentials.
     </p>
+    <div class="field-grid">
     <label>API key<input type="password" autocomplete="off" v-model="key" maxlength="500" /></label>
     <label
       >Model override<input v-model="model" maxlength="100" :placeholder="state?.defaults.join(' → ')"
     /></label>
+    </div>
     <div class="flex gap-2 flex-wrap">
       <button class="act primary" :disabled="busy" @click="change('PUT')">Save provider</button>
       <button class="act danger" :disabled="busy" v-if="state?.saved" @click="change('DELETE')">

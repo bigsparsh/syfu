@@ -170,7 +170,7 @@ function saveGoals() {
         </button>
       </div>
       <div
-        class="grid grid-cols-2 sm:grid-cols-4 gap-2"
+        class="quarter-hours"
         v-for="(b, i) in draft[tab]"
         :key="tab + i"
       >
@@ -210,7 +210,7 @@ function saveGoals() {
       </div>
     </div>
     <form
-      class="panel flex flex-wrap items-end gap-2"
+      class="panel assignment-fields"
       @submit.prevent="move([{ id: taskId, q: target, estimate: estimate || null }])"
     >
       <label class="grow min-w-0"
@@ -225,7 +225,7 @@ function saveGoals() {
           <option v-for="(_, i) in templates" :key="i" :value="i">Q{{ i + 1 }}</option>
         </select></label
       >
-      <label class="w-32"
+      <label class="min-w-0"
         >Minutes<input
           type="number"
           min="1"
@@ -273,7 +273,8 @@ function saveGoals() {
           }}% done</span
         >
         <progress
-          class="w-full accent-sky-400"
+          class="progress-track"
+          :aria-label="'Q' + (i + 1) + ' completion'"
           :max="block.items.length || 1"
           :value="block.items.filter((t) => t.done).length"
         />
@@ -284,7 +285,7 @@ function saveGoals() {
         >
           {{ slot.start.slice(0, 5) }}–{{ slot.end.slice(0, 5) }} · {{ slot.title }}
         </div>
-        <div v-for="t in block.items" :key="t.id" class="grid gap-2 bg-white/5 p-3">
+        <div v-for="t in block.items" :key="t.id" class="grid gap-2 bg-white/5 rounded-xl p-3">
           <div
             class="cursor-grab select-none text-xs text-sky-300"
             draggable="true"
@@ -328,11 +329,12 @@ function saveGoals() {
     </button>
     <div class="panel grid gap-2">
       <h2>Tasks completed by time of day · Last 28 days</h2>
-      <div class="grid grid-cols-4 gap-2">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div v-for="(count, i) in board.counts" :key="i">
           Q{{ i + 1 }} · {{ count }}
           <progress
-            class="w-full accent-sky-400"
+            class="progress-track mt-2"
+            :aria-label="'Q' + (i + 1) + ' tasks completed in the last 28 days'"
             :max="Math.max(1, ...board.counts)"
             :value="count"
           />

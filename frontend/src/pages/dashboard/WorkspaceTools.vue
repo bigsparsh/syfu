@@ -24,7 +24,7 @@ const busy = ref(false)
 const error = ref('')
 const index = ref(0)
 const pages = ['Home', 'Tasks', 'Projects', 'Agendas', 'Timetable', 'Chat', 'Suggestions',
-  'Memory', 'Analytics', 'Settings', ...(desktop ? ['Google'] : [])]
+  'Memory', 'Analytics', 'Settings', 'YouTube', ...(desktop ? ['Google'] : [])]
 type Result = { label: string; group: string; run: () => void }
 const records = ref<Result[]>([])
 const commands: Result[] = [
@@ -142,16 +142,16 @@ window.addEventListener('keydown', key)
 onUnmounted(() => { clearInterval(timer); window.removeEventListener('keydown', key) })
 </script>
 <template>
-  <div class="ml-auto flex shrink-0 gap-1 items-center">
-    <button class="tool" aria-label="Command palette" title="Search (Ctrl K)" @click="open('Search')">
-      <Icon name="search" /><span class="hidden md:inline">Search · Ctrl K</span>
+  <div class="tool-grid">
+    <button class="tool search-trigger" aria-label="Command palette" title="Search (Ctrl K)" @click="open('Search')">
+      <Icon name="search" /><span class="hidden md:inline">Search <kbd>Ctrl K</kbd></span>
     </button>
     <button class="tool" aria-label="Quick capture" title="Quick capture (Alt N)" @click="open('Quick capture')"><Icon name="plus" /></button>
     <button class="tool" aria-label="Focus timer" title="Focus timer" @click="open('Focus')">
       <Icon name="timer" /><span v-if="end" class="tabular-nums hidden sm:inline">{{ clock }}</span>
     </button>
     <button class="tool relative" aria-label="Notifications" :title="'Notifications (' + props.count + ')'" @click="emit('notify')">
-      <Icon name="bell" /><span v-if="count" class="absolute top-0 right-0 bg-accent text-black rounded-full px-1 text-xs">{{ count }}</span>
+      <Icon name="bell" /><span v-if="count" :key="count" class="absolute top-0 right-0 bg-accent text-black rounded-full px-1 text-xs">{{ count }}</span>
     </button>
     <button class="tool hidden sm:flex" aria-label="Keyboard shortcuts" @click="open('Shortcuts')">?</button>
   </div>
@@ -166,7 +166,7 @@ onUnmounted(() => { clearInterval(timer); window.removeEventListener('keydown', 
         @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="results[index]?.run()" />
       <div class="max-h-[50dvh] overflow-y-auto">
         <button v-for="(r,i) in results" :key="i" :id="'result-' + i"
-          class="flex gap-3 w-full p-2 justify-between text-left hover:bg-white/10"
+          class="command-row flex gap-3 w-full p-2 justify-between text-left hover:bg-white/10"
           :class="{ 'text-accent': index === i }" @click="r.run()">
           {{ r.label }} <small class="capitalize">{{ r.group }}</small>
         </button>

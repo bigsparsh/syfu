@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -30,6 +32,8 @@ const busy = ref(false)
 const note = ref('')
 const error = ref('')
 const search = ref('')
+const mailAge = ref('')
+const mailPage = ref<{ query: string; next: string; rows: Row[] }>()
 const content = ref('')
 const picker = ref('')
 const briefing = ref<Insight>()
@@ -48,7 +52,7 @@ const accounts = computed(() => (account.value ? [account.value] : status.value.
 const owner = computed(() => chosen.value?.account ?? account.value)
 const flags = computed(() => owner.value?.permissions[service.value])
 const visible = computed(() =>
-  rows.value.filter((r) => JSON.stringify(r).toLowerCase().includes(search.value.toLowerCase())),
+  mailPage.value?.rows ?? rows.value.filter((r) => JSON.stringify(r).toLowerCase().includes(search.value.toLowerCase())),
 )
 const root = () => '/' + owner.value!.id
 let generation = 0
@@ -89,6 +93,33 @@ function reset() {
   picker.value = ''
   briefing.value = undefined
   search.value = ''
+  mailAge.value = ''
+  mailPage.value = undefined
+}
+function searchMail(more = false) {
+  const a = account.value
+  if (!a || service.value !== 'gmail') return
+  const prev = more ? mailPage.value : undefined
+  const term = search.value.trim()
+  const age = mailAge.value
+  const query = prev?.query ?? [term, age].filter(Boolean).join(' ')
+  if (query.length > 500) {
+    error.value = 'Shorten your Gmail search to include the age filter.'
+    return
+  }
+  void run(async () => {
+    const result = await google<{ messages: Entry[]; next_page: string }>(
+      '/' + a.id + '/gmail/search', 'POST', { query, page_token: prev?.next || '' })
+    if (service.value !== 'gmail' || account.value?.id !== a.id) return
+    const merged = new Map(prev?.rows.map(row => [row.id, row]))
+    for (const row of result.messages) merged.set(row.id, { ...row, account: a })
+    if (!more) {
+      reset()
+      search.value = term
+      mailAge.value = age
+    }
+    mailPage.value = { query, next: result.next_page, rows: [...merged.values()] }
+  })
 }
 async function loadRows() {
   const id = ++generation
@@ -138,7 +169,7 @@ watch([service, accountFilter], () => {
   void loadRows().catch((e) => (error.value = String(e)))
 })
 const timer = window.setInterval(() => {
-  if (!busy.value && !chosen.value && !creating.value && !setup.value) void run(load)
+  if (!busy.value && !mailPage.value && !chosen.value && !creating.value && !setup.value) void run(load)
 }, 60000)
 onUnmounted(() => clearInterval(timer))
 function sync() {
@@ -359,7 +390,7 @@ const conflict = computed(
 </script>
 
 <template>
-  <div class="planner grid gap-4">
+  <div class="planner page-grid">
     <div class="flex flex-wrap gap-2 items-center">
       <select v-model="accountFilter" aria-label="Google account" :disabled="busy">
         <option value="">All accounts</option>
@@ -381,7 +412,7 @@ const conflict = computed(
     </div>
     <GoogleSetup v-if="setup" :status="status" @reload="reload" />
     <fieldset v-else :disabled="busy" class="grid gap-3 min-w-0">
-      <nav aria-label="Google services" class="flex flex-wrap gap-4">
+      <nav aria-label="Google services" v-glide="service" class="glide grid gap-3 xl:grid-cols-3">
         <div v-for="group in serviceGroups" :key="group.name">
           <p class="mb-1 text-xs">{{ group.name }}</p>
           <div class="flex flex-wrap gap-1">
@@ -406,9 +437,23 @@ const conflict = computed(
           <input
             type="search"
             v-model="search"
-            placeholder="Search synced items and notes"
+            :placeholder="service === 'gmail' && account ? 'From, subject or before:2025/01/01' : 'Search synced items and notes'"
+            aria-label="Search Google items"
+            maxlength="500"
+            @input="mailPage = undefined"
+            @keydown.enter.prevent="searchMail()"
             class="max-w-sm"
           />
+          <select v-if="service === 'gmail' && account" v-model="mailAge" aria-label="Mail age"
+            class="max-w-48" @change="mailPage = undefined">
+            <option value="">Any time</option>
+            <option value="older_than:1m">Older than a month</option>
+            <option value="older_than:6m">Older than 6 months</option>
+            <option value="older_than:1y">Older than a year</option>
+            <option value="older_than:2y">Older than 2 years</option>
+          </select>
+          <button v-if="service === 'gmail' && account" class="act primary" @click="searchMail()">Search Gmail</button>
+          <button v-if="mailPage" class="act" @click="reset">Back to inbox</button>
           <button
             class="act"
             v-if="service === 'gmail' && account?.permissions.gmail?.ai"
@@ -433,7 +478,12 @@ const conflict = computed(
           Default list · Up to 100 tasks. Google stores due dates without a time.
         </p>
         <p v-if="service === 'gmail'">
-          Latest 20 inbox messages. AI analysis sends the selected message or briefing snippets to
+          {{ mailPage ? `Gmail · ${mailPage.rows.length} results loaded, including archived mail.` : 'Local filter · Latest 20 inbox messages.' }}
+          <span v-if="!mailPage">{{ account ? 'Press Enter or Search Gmail to search older mail online.' : 'Choose one account to search older mail online.' }}</span>
+          <span v-if="account?.permissions.gmail?.chat && !account.permissions.gmail.content">
+            Chat can search snippets only. Enable Chat content under Accounts &amp; permissions to let it read emails.
+          </span>
+          AI analysis sends the selected message or briefing snippets to
           Gemini.
         </p>
         <p v-if="service === 'photos'">
@@ -458,14 +508,14 @@ const conflict = computed(
             Plan · {{ a.title }}
           </button>
         </div>
-        <div class="grid lg:grid-cols-[minmax(240px,2fr)_3fr] gap-3">
+        <div data-item-group class="grid lg:grid-cols-[minmax(240px,2fr)_3fr] gap-3">
           <div class="panel min-w-0 max-h-[58vh] overflow-y-auto">
             <h2>{{ names[service] }} · {{ visible.length }}</h2>
-            <p v-if="!visible.length">No matches. Sync or adjust your search.</p>
+            <p v-if="!visible.length">{{ mailPage ? 'No Gmail matches. Try fewer keywords or a different date.' : service === 'gmail' && account ? 'No local matches. Press Search Gmail to check the whole mailbox.' : 'No matches. Sync or adjust your search.' }}</p>
             <button
               v-for="r in visible"
               :key="r.account.id + r.id"
-              @click="choose(r)"
+              v-actions="() => choose(r)" @click="choose(r)"
               class="grid gap-1 py-3 w-full text-left border-b border-white/10 hover:bg-white/5"
               :class="{ 'text-sky-300': r === chosen }"
             >
@@ -496,8 +546,9 @@ const conflict = computed(
                 {{ refs.find((x) => x.id === r.attachment)?.label }}</span
               >
             </button>
+            <button v-if="mailPage?.next" class="act mt-3" @click="searchMail(true)">Load more mail</button>
           </div>
-          <div class="panel grid gap-3 content-start min-w-0">
+          <div v-actions class="panel grid gap-3 content-start min-w-0">
             <p v-if="!chosen && !creating && !adding">
               Select an item to preview it and choose an action.
             </p>
@@ -542,30 +593,32 @@ const conflict = computed(
               >
               <div class="whitespace-pre-wrap max-h-64 overflow-auto">{{ content }}</div>
               <div class="flex flex-wrap gap-2">
-                <button v-if="flags?.ai" class="act" @click="analyze()">Analyze with Gemini</button>
-                <button v-if="flags?.ai" class="act" @click="ask">Use in chat</button>
-                <button
-                  class="act"
-                  @click="add(chosen.title, chosen.due ? chosen.due + 'T17:00' : '')"
-                >
-                  Create local task
-                </button>
-                <button v-if="flags?.memory" class="act" @click="localAction('remember')">
-                  Save to Memory
-                </button>
-                <button
-                  v-if="flags?.write && !['photos', 'drive'].includes(service) && !chosen.allDay"
-                  class="act primary"
-                  @click="compose(chosen)"
-                >
-                  {{
-                    service === 'gmail'
-                      ? 'Draft reply'
-                      : ['calendar', 'tasks'].includes(service)
-                        ? 'Edit in Google'
-                        : 'Append content'
-                  }}
-                </button>
+                <ItemMenu label="Google item">
+                  <button v-if="flags?.ai" class="act" @click="analyze()">Analyze with Gemini</button>
+                  <button v-if="flags?.ai" class="act" @click="ask">Use in chat</button>
+                  <button
+                    class="act"
+                    @click="add(chosen.title, chosen.due ? chosen.due + 'T17:00' : '')"
+                  >
+                    Create local task
+                  </button>
+                  <button v-if="flags?.memory" class="act" @click="localAction('remember')">
+                    Save to Memory
+                  </button>
+                  <button
+                    v-if="flags?.write && !['photos', 'drive'].includes(service) && !chosen.allDay"
+                    class="act primary"
+                    @click="compose(chosen)"
+                  >
+                    {{
+                      service === 'gmail'
+                        ? 'Draft reply'
+                        : ['calendar', 'tasks'].includes(service)
+                          ? 'Edit in Google'
+                          : 'Append content'
+                    }}
+                  </button>
+                </ItemMenu>
               </div>
               <div v-if="chosen.analysis" class="grid gap-2">
                 <h2>AI review</h2>
@@ -592,7 +645,7 @@ const conflict = computed(
                 Save link
               </button>
             </template>
-            <form v-if="adding" class="grid gap-3" @submit.prevent="importTask">
+            <form v-if="adding" class="field-grid" @submit.prevent="importTask">
               <h2>Review local task</h2>
               <label>Task title<input required maxlength="40" v-model="task.title" /></label>
               <label>Notes<textarea maxlength="250" v-model="task.description" /></label>
@@ -628,7 +681,7 @@ const conflict = computed(
             >
               <h2>{{ review ? 'Confirm change' : 'Prepare change' }} · {{ names[service] }}</h2>
               <strong>{{ owner?.email }}</strong>
-              <fieldset class="grid gap-3 min-w-0" :disabled="review">
+              <fieldset class="field-grid" :disabled="review">
                 <label v-if="service === 'tasks'"
                   >Copy from SYFU<select
                     @change="useLocal(($event.target as HTMLSelectElement).value)"

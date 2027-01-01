@@ -69,7 +69,7 @@ function download() {
 }
 </script>
 <template>
-  <section class="planner grid gap-3">
+  <section class="planner page-grid">
     <div class="flex flex-wrap gap-2">
       <button class="act" @click="move(-7)">Previous week</button>
       <button class="act" @click="move(0)">This week</button>
@@ -78,7 +78,7 @@ function download() {
     </div>
     <p role="alert" v-if="error">{{ error }}</p>
     <template v-else-if="report">
-      <section class="panel">
+      <section class="panel review-card">
         <h2>Weekly review</h2>
         <p>Send dates, scheduled minutes, daily completion counts and the open due count to Gemini.</p>
         <button class="act mt-2" :disabled="reviewing" @click="generate">
@@ -86,7 +86,7 @@ function download() {
         </button>
         <p role="status" class="whitespace-pre-wrap mt-2">{{ review }}</p>
       </section>
-      <div class="panel">
+      <div class="panel report-card">
         <h2>Weekly report · {{ report.days[0]?.day }} — {{ report.days[6]?.day }}</h2>
         <div class="grid gap-3 sm:grid-cols-3 my-5">
           <div
@@ -116,9 +116,8 @@ function download() {
           <span>{{
             new Date(d.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })
           }}</span>
-          <div class="bg-neutral-800 h-4">
-            <div class="bg-white h-full" :style="{ width: (d.minutes / peak) * 100 + '%' }" />
-          </div>
+          <progress class="progress-track" :value="d.minutes" :max="peak"
+            :aria-label="'Booked minutes on ' + d.day" />
           <span>{{ d.minutes }} min</span><span>{{ d.completed }} done</span>
         </div>
         <p class="text-xs mt-5">

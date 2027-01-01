@@ -5,10 +5,12 @@ import json
 import time
 from datetime import date, datetime, timedelta
 from email.utils import parseaddr
+from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import HTTPException, Response
+from pydantic import BaseModel, Field
 from syfu import google_auth as auth
 from syfu.google_auth import account, allow, router, store
 
@@ -81,6 +83,10 @@ def item(uid, service, key):
             "SELECT data FROM items WHERE account=? AND service=? AND id=?",
             (uid, service, key),
         ).fetchone()
+        if not row and service == "gmail":
+            row = con.execute(
+                "SELECT data FROM mail_results WHERE account=? AND id=?", (uid, key)
+            ).fetchone()
     if not row:
         raise HTTPException(404, "Item no longer cached. Sync and retry.")
     return json.loads(row[0])
@@ -105,30 +111,70 @@ def local(value):
     )
 
 
+def mail_headers(uid, messages):
+    for entry in messages.get("messages", []):
+        m = call(
+            uid,
+            MAIL + "messages/" + esc(entry["id"]),
+            params={"format": "metadata"},
+        )
+        h = {x["name"].lower(): x["value"] for x in m.get("payload", {}).get("headers", [])}
+        yield dict(
+            id=m["id"],
+            title=h.get("subject", "(No subject)"),
+            text=m.get("snippet", ""),
+            sender=h.get("from", ""),
+            to=parseaddr(h.get("reply-to", h.get("from", "")))[1],
+            thread=m["threadId"],
+            message=h.get("message-id", ""),
+            date=h.get("date", ""),
+            important="IMPORTANT" in m.get("labelIds", []),
+        )
+
+
+class MailQuery(BaseModel):
+    query: str = Field(default="", max_length=500)
+    page_token: str = Field(default="", max_length=2048)
+
+
+def search_mail(uid, request, *, chat=False):
+    def check():
+        flags = allow(uid, "gmail")
+        if chat and not (flags.get("ai") and flags.get("chat")):
+            raise HTTPException(403, "Chat search is disabled.")
+
+    check()
+    params = {"maxResults": 10}
+    if request.query.strip():
+        params["q"] = request.query.strip()
+    if request.page_token:
+        params["pageToken"] = request.page_token
+    page = call(uid, MAIL + "messages", params=params)
+    results = list(mail_headers(uid, page))
+    with auth.lock, store() as con:
+        check()
+        # Keep live results separate from inbox sync, reminders and daily briefings.
+        for row in results:
+            con.execute("INSERT OR REPLACE INTO mail_results VALUES(?,?,?)",
+                        (uid, row["id"], json.dumps(row)))
+        con.execute("""DELETE FROM mail_results WHERE account=? AND rowid NOT IN
+            (SELECT rowid FROM mail_results WHERE account=? ORDER BY rowid DESC LIMIT 100)""",
+            (uid, uid))
+    return {"messages": results, "next_page": page.get("nextPageToken", "")}
+
+
+@router.post("/{uid}/gmail/search")
+def gmail_search(uid: str, request: MailQuery):
+    return search_mail(uid, request)
+
+
 def fetch(uid, service):
     allow(uid, service)
     if service == "gmail":
         messages = call(
             uid, MAIL + "messages", params={"labelIds": "INBOX", "maxResults": 20}
         )
-        for entry in messages.get("messages", []):
-            m = call(
-                uid,
-                MAIL + "messages/" + esc(entry["id"]),
-                params={"format": "metadata"},
-            )
-            h = {x["name"].lower(): x["value"] for x in m["payload"]["headers"]}
-            yield dict(
-                id=m["id"],
-                title=h.get("subject", "(No subject)"),
-                text=m.get("snippet", ""),
-                sender=h.get("from", ""),
-                to=parseaddr(h.get("reply-to", h.get("from", "")))[1],
-                thread=m["threadId"],
-                message=h.get("message-id", ""),
-                date=h.get("date", ""),
-                important="IMPORTANT" in m.get("labelIds", []),
-            )
+        yield from mail_headers(uid, messages)
     elif service == "calendar":
         now = (
             datetime.now()
@@ -205,6 +251,30 @@ def fetch(uid, service):
             )
 
 
+def refresh_service(uid, service, *, for_chat=False):
+    rows = list(fetch(uid, service))
+    with auth.lock, store() as con:
+        flags = allow(uid, service)
+        if for_chat and not (flags.get("ai") and flags.get("chat")):
+            raise HTTPException(403, "Chat access disabled.")
+        old = {v["id"]: v for v in items(uid, service)}
+        con.execute(
+            "DELETE FROM items WHERE account=? AND service=?",
+            (uid, service),
+        )
+        for data in reversed(rows):
+            previous = old.get(data["id"], {})
+            for k in ("attachment", "analysis"):
+                if k in previous and (
+                    k != "analysis"
+                    or all(previous.get(field) == data.get(field)
+                           for field in ("date", "etag", "title", "text", "modified"))
+                ):
+                    data[k] = previous[k]
+            put(con, uid, service, data)
+    return len(rows)
+
+
 @router.post("/{uid}/sync")
 def sync(uid: str):
     with auth.lock:
@@ -217,24 +287,7 @@ def sync(uid: str):
             if service == "photos":
                 continue
             try:
-                rows = list(fetch(uid, service))
-                with auth.lock, store() as con:
-                    allow(uid, service)
-                    old = {v["id"]: v for v in items(uid, service)}
-                    con.execute(
-                        "DELETE FROM items WHERE account=? AND service=?",
-                        (uid, service),
-                    )
-                    for data in reversed(rows):
-                        previous = old.get(data["id"], {})
-                        for k in ("attachment", "analysis"):
-                            if k in previous and (
-                                k != "analysis"
-                                or all(previous.get(field) == data.get(field)
-                                       for field in ("date", "etag", "title", "text", "modified"))
-                            ):
-                                data[k] = previous[k]
-                        put(con, uid, service, data)
+                refresh_service(uid, service)
             except (HTTPException, KeyError, ValueError, TypeError) as exc:
                 errors.append(
                     service + ": " + getattr(exc, "detail", "Invalid response")
@@ -299,13 +352,61 @@ def events(day: date):
     return result
 
 
+class MailText(HTMLParser):
+    """Extract readable text locally without loading remote resources or rendering HTML."""
+    hidden = {"head", "style", "script", "template", "noscript"}
+    breaks = {"br", "div", "p", "tr", "li", "hr", "h1", "h2", "h3", "td"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.hidden:
+            self.depth += 1
+        if tag in self.breaks and not self.depth:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.hidden:
+            self.depth = max(0, self.depth - 1)
+        if tag in self.breaks and not self.depth:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.depth:
+            self.parts.append(data)
+
+    def text(self):
+        lines = (" ".join(line.split()) for line in "".join(self.parts).splitlines())
+        return "\n".join(filter(None, lines))
+
+
 def body(payload):
-    if payload.get("mimeType") == "text/plain":
+    if payload.get("filename"):
+        return ""
+    mime = payload.get("mimeType", "").lower()
+    if mime in ("text/plain", "text/html"):
         encoded = payload.get("body", {}).get("data", "")
-        return base64.urlsafe_b64decode(encoded + "==").decode("utf-8", "replace")[
-            :18000
-        ]
-    return "\n".join(filter(None, (body(p) for p in payload.get("parts", []))))[:18000]
+        try:
+            text = base64.urlsafe_b64decode(encoded + "==").decode("utf-8", "replace")
+            if mime == "text/html":
+                parser = MailText()
+                parser.feed(text)
+                parser.close()
+                text = parser.text()
+            return text[:18000]
+        except (ValueError, AssertionError):
+            return ""
+    parts = payload.get("parts", [])
+    if mime == "multipart/alternative":
+        for part in sorted(parts, key=lambda p: p.get("mimeType") != "text/plain"):
+            text = body(part)
+            if text.strip():
+                return text
+        return ""
+    return "\n".join(filter(None, (body(p) for p in parts)))[:18000]
 
 
 def content(uid, service, data):

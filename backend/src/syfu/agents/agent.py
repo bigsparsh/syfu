@@ -72,7 +72,9 @@ from syfu.tools.timetable import (
 )
 from syfu.tools.web_research import deep_search, web_search
 from syfu.tools.quarters import get_quarters, assign_quarter
-from syfu.tools.google import search_google_workspace
+from syfu.tools.google import GOOGLE_TOOLS
+from syfu.tools.workspace import WORKSPACE_TOOLS
+from syfu.tools.questions import ask_user
 from syfu.utils.file_handling import create_tool_log
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
@@ -89,7 +91,9 @@ GEMINI_LITE_MODELS = [
 ]
 
 TOOLS = [
-    search_google_workspace,
+    *GOOGLE_TOOLS,
+    *WORKSPACE_TOOLS,
+    ask_user,
     get_quarters,
     assign_quarter,
     # Tasks
@@ -240,13 +244,20 @@ async def tool_node(state: dict):
         write({**call, "phase": "running", "input": json.dumps(inputs, default=str, ensure_ascii=False)[:8000]})
         try:
             tool = TOOLS_BY_NAME[name]
-            if name in CREATE_RULES:
+            calls = state["messages"][-1].tool_calls
+            if len(calls) > 1 and any(c["name"] == "ask_user" for c in calls):
+                result = "Error: Ask questions in a separate turn."
+            elif name in CREATE_RULES:
                 result = await create_unique(tool, args)
             else:
                 result = await tool.ainvoke(args)
         except Exception:
             write({**call, "phase": "failed", "result": "Tool execution failed."})
             raise
+        if name == "propose_action" and not result.startswith("Error"):
+            proposal = json.loads(result)
+            call["reviewToken"] = proposal.pop("token")
+            result = json.dumps(proposal, ensure_ascii=False)
         output = result if isinstance(result, str) else json.dumps(result, default=str, ensure_ascii=False)
         write({**call, "phase": "failed" if output.startswith("Error") else "done",
                "result": output[:32000], "truncated": len(output) > 32000})
@@ -266,7 +277,14 @@ agent_builder.add_node("llm_call", llm_call)
 agent_builder.add_node("tool_node", tool_node)
 agent_builder.add_edge(START, "llm_call")
 agent_builder.add_conditional_edges("llm_call", should_continue, ["tool_node", END])
-agent_builder.add_edge("tool_node", "llm_call")
+def after_tools(state):
+    last = state["messages"][-1]
+    if last.name == "ask_user" and not last.content.startswith("Error"):
+        return END
+    return "llm_call"
+
+
+agent_builder.add_conditional_edges("tool_node", after_tools, ["llm_call", END])
 
 # The checkpointer keeps one message history per ``thread_id`` (= prompt_id).
 agent = agent_builder.compile()  # LangGraph development server supplies its own saver.
@@ -323,7 +341,11 @@ async def run_agent(message: str, prompt_id: str) -> str:
     """Run the agent to completion and return the final assistant reply."""
     async with persistent_agent(prompt_id) as graph:
         result = await graph.ainvoke(_input(message, prompt_id), config=_config(prompt_id))
-    return _text(result["messages"][-1].content)
+    last = result["messages"][-1]
+    if isinstance(last, ToolMessage) and last.name == "ask_user":
+        return "\n".join(q["question"] + (" · " + " / ".join(q["options"]) if q["options"] else "")
+                         for q in json.loads(last.content)["questions"])
+    return _text(last.content)
 
 
 async def stream_agent(message: str, prompt_id: str) -> AsyncIterator[dict]:

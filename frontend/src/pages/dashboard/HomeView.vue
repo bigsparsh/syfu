@@ -91,8 +91,8 @@ function move(widget: string, to: number) {
 }
 </script>
 <template>
-  <div class="planner">
-    <div class="flex flex-wrap gap-2 items-center mb-5">
+  <div class="planner page-grid">
+    <div class="flex flex-wrap gap-2 items-center">
       <h2>Workspace overview</h2>
       <button class="act ml-auto" :aria-expanded="edit" @click="edit = !edit">{{ edit ? 'Done' : 'Customize' }}</button>
       <button class="act" @click="load">Refresh</button>
@@ -112,9 +112,9 @@ function move(widget: string, to: number) {
     <p v-if="layoutError">{{ layoutError }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="loading">Loading workspace…</p>
-    <div v-else class="grid md:grid-cols-2 gap-3">
+    <div v-else class="widget-grid">
       <template v-for="w in order.filter(x => !hidden.includes(x))" :key="w">
-      <div v-if="w === 'Overview'" class="col-span-full grid grid-cols-2 lg:grid-cols-4 gap-2">
+      <div v-if="w === 'Overview'" class="col-span-full metric-grid">
         <RouterLink
           v-for="item in [
             { label: 'Open tasks', icon: 'tasks', color: 'text-accent', value: open.length, to: 'tasks' },
@@ -152,7 +152,7 @@ function move(widget: string, to: number) {
             >Find time today for {{ next.title }} →</RouterLink
           >
           <p v-else>{{ open.length ? 'Every open task has a slot today.' : 'No open tasks.' }}</p>
-          <h2 class="mt-7">Open tasks by deadline</h2>
+          <h2 v-if="open.length" class="mt-4">Open tasks by deadline</h2>
           <RouterLink
             v-for="task in open.slice(0, 6)"
             :key="task.id"

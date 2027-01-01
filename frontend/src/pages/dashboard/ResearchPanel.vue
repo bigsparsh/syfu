@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { ref, watch } from 'vue'
 import ActionForm from './ActionForm.vue'
 import MarkdownBody from '../../components/MarkdownBody.vue'
@@ -32,21 +34,23 @@ async function task(n: Note) {
     <h2>Project research</h2>
     <p role="status">{{ status }}</p>
     <p v-if="!notes.length">Save an assistant reply from Chat to collect research here.</p>
-    <details v-for="n in notes" :key="n.id" class="py-2">
+    <details v-actions v-for="n in notes" :key="n.id" class="py-2">
       <summary class="cursor-pointer">{{ n.title }}</summary>
       <MarkdownBody :content="n.body" />
       <div class="flex gap-2 mt-3">
-        <ActionForm label="Create task" :action="() => task(n)"
-          >Create a project task from the first 40 title characters and 250 characters of the
-          note?</ActionForm
-        >
-        <ActionForm
-          label="Delete research"
-          remove
-          :action="() => automation('research/' + n.id, 'DELETE')"
-          @saved="load"
-          >Delete {{ n.title }}?</ActionForm
-        >
+        <ItemMenu label="Research">
+          <ActionForm label="Create task" :action="() => task(n)"
+            >Create a project task from the first 40 title characters and 250 characters of the
+            note?</ActionForm
+          >
+          <ActionForm
+            label="Delete research"
+            remove
+            :action="() => automation('research/' + n.id, 'DELETE')"
+            @saved="load"
+            >Delete {{ n.title }}?</ActionForm
+          >
+        </ItemMenu>
       </div>
     </details>
   </section>

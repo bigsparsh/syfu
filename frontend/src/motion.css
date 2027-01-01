@@ -1,0 +1,86 @@
+/* Motion is decorative. Every interaction also has a persistent static state. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-out: cubic-bezier(.2,.8,.2,1) }
+  :where(button, .act, summary, .feature, .metric, .video-card, .video-card a, .line[href], .tool, .nav-link) {
+    transition: background-color .16s, border-color .16s, color .16s,
+      box-shadow .18s, scale .18s var(--ease-out), translate .18s var(--ease-out);
+  }
+  button, .act, .metric-grid .metric {
+    transition: background-color .16s, border-color .16s, color .16s,
+      box-shadow .18s, scale .18s var(--ease-out), translate .18s var(--ease-out);
+  }
+  :is(button:enabled, .act[href], .metric, .feature, summary):active {
+    scale: .97;
+    transition-duration: .075s;
+  }
+  :is(button, a) .bw-icon { transition: rotate .22s var(--ease-out), scale .2s var(--ease-out) }
+  .glide :is([aria-selected=true],[aria-pressed=true],[aria-current=page]) { position: relative }
+  .glide :is([aria-selected=true],[aria-pressed=true],[aria-current=page])::after {
+    content: '';
+    position: absolute;
+    inset: auto 22% 3px;
+    height: 2px;
+    background: currentColor;
+    opacity: .6;
+    border-radius: 4px;
+    pointer-events: none;
+    transform-origin: left;
+  }
+  .glide :is(.nav-link, a)[aria-current=page]::after {
+    inset: 25% auto 25% 0;
+    width: 3px;
+    height: auto;
+    opacity: 1;
+  }
+  .page-title, [data-enter], .lane-details, .video-card,
+  .chat-grid aside, details[open] > :not(summary), .planner[role=status],
+  [role=status]:not(:empty), [role=alert]:not(:empty), [aria-label="Notification center"] {
+    animation: appear .21s var(--ease-out);
+  }
+  .video-card:nth-child(2), .metric:nth-child(2) { animation-delay: 30ms }
+  .video-card:nth-child(3), .metric:nth-child(3) { animation-delay: 55ms }
+  .video-card:nth-child(4), .metric:nth-child(4) { animation-delay: 75ms }
+  .video-card, .metric { animation-fill-mode: backwards }
+  .metric { animation-name: appear; animation-duration: .22s; animation-timing-function: var(--ease-out) }
+  .metric > span, .tool-grid button span.absolute, input[type=checkbox]:checked,
+  button[aria-pressed=true] .bw-icon, .nav-link[aria-current=page] .bw-icon,
+  .command-row.text-accent small { animation: pop .25s var(--ease-out) }
+  .interval, .report-card .progress-track { transform-origin: left; animation: grow-bar .38s var(--ease-out) }
+  dialog[open] { animation: open-dialog .19s var(--ease-out) }
+  dialog[open]::backdrop { animation: fade-backdrop .2s ease-out }
+  .planner :is(input, textarea, select) { transition: box-shadow .18s, border-color .18s, background .18s }
+  .planner :is(input:not([type=checkbox]),textarea,select):focus {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent);
+  }
+  .command-row { border-radius: 8px }
+  .command-row.text-accent { background: color-mix(in srgb, var(--color-accent) 10%, transparent) }
+  .feature:hover .bw-icon, .metric:hover .bw-icon { rotate: -8deg; scale: 1.12 }
+  .tool[aria-label="Quick capture"]:hover .bw-icon { rotate: 90deg }
+  .tool[aria-label="Notifications"]:hover .bw-icon { animation: ring .42s ease-in-out }
+  .nav-link:hover .bw-icon { scale: 1.1 }
+  @media (hover: hover) {
+    .metric:hover, .feature:hover, .video-card:hover {
+      translate: 0 -2px;
+      border-color: color-mix(in srgb, var(--color-accent) 52%, var(--divider));
+      box-shadow: 0 8px 20px #00000010;
+    }
+    .act:enabled:hover, .act[href]:hover { translate: 0 -1px }
+    .act:active { translate: none }
+  }
+}
+@keyframes appear { from { opacity: .35; translate: 0 4px } }
+@keyframes pop { 0% { scale: .86 } 65% { scale: 1.05 } 100% { scale: 1 } }
+@keyframes grow-bar { from { scale: 0 1 } }
+@keyframes open-dialog { from { opacity: .2; scale: .98; translate: 0 6px } }
+@keyframes fade-backdrop { from { opacity: 0 } }
+@keyframes ring { 25% { rotate: -14deg } 55% { rotate: 10deg } 80% { rotate: -4deg } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .video-card img { scale: 1 !important }
+}

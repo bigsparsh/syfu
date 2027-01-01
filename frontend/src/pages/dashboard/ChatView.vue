@@ -1,10 +1,10 @@
 <template>
-  <div class="flex h-[calc(100dvh-5rem)] lg:h-full min-w-0 relative">
-    <div class="min-w-0 flex-1 flex flex-col">
+  <div class="chat-grid collection min-w-0 relative">
+    <div class="chat-column min-w-0 min-h-0">
       <!-- thread header -->
       <div class="relative min-h-12 flex flex-wrap items-center gap-2 px-2 sm:px-4 border-b border-white/15 shrink-0">
         <Icon name="chat" :size="16" class="text-white" />
-        <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Assistant</h2>
+        <h2 class="text-[11px] font-semibold text-white">Assistant</h2>
         <span
           v-if="promptId"
           class="hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500 tabular-nums"
@@ -40,7 +40,7 @@
           <span
             class="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider text-zinc-500"
           >
-            <span class="w-1.5 h-1.5 bg-white inline-block"></span> {{ sending ? 'Working' : 'Ready' }}
+            <span class="w-1.5 h-1.5 rounded-full bg-white inline-block"></span> {{ sending ? 'Working' : 'Ready' }}
           </span>
         </div>
 
@@ -50,7 +50,7 @@
         <!-- saved chats menu -->
         <div
           v-if="menuOpen"
-          class="absolute right-3 top-full z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[65vh] overflow-y-auto border border-white/20 bg-black shadow-2xl"
+          class="absolute rounded-xl right-3 top-full z-20 w-80 max-w-[calc(100vw-1.5rem)] max-h-[65vh] overflow-y-auto border border-white/20 bg-black shadow-2xl"
         >
           <div class="flex items-center justify-between px-3 py-2.5 border-b border-white/15">
             <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-white">Saved chats</span>
@@ -64,7 +64,7 @@
           </div>
 
           <div class="divide-y divide-white/10">
-            <div v-for="t in sortedThreads" :key="t.id" class="flex items-stretch">
+            <div v-for="t in sortedThreads" v-actions :key="t.id" class="flex items-stretch">
               <button
                 class="flex-1 min-w-0 px-3 py-2.5 text-left border-l-2 transition-colors disabled:opacity-50"
                 :class="
@@ -81,44 +81,49 @@
                 </span>
                 <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
               </button>
-              <button
-                class="shrink-0 px-2.5 text-[14px] text-zinc-500 hover:text-red-300 transition-colors disabled:opacity-30"
-                title="Delete chat"
-                :disabled="sending"
-                @click="removeThread(t.id)"
-              >
-                ×
-              </button>
+              <ItemMenu label="Chat">
+                <button class="danger" :disabled="sending" @click="removeThread(t.id)">Delete chat</button>
+              </ItemMenu>
             </div>
           </div>
         </div>
       </div>
 
       <!-- thread -->
-      <div ref="scroller" class="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
+      <div ref="scroller" role="log" aria-label="Conversation" tabindex="0" @scroll="trackScroll" class="chat-log overflow-y-auto px-4 py-4 flex flex-col gap-3 min-h-0">
         <div
-          v-for="m in messages"
+          v-for="m in messages" v-actions
           :key="m.id"
-          v-motion
-          class="max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
+          data-enter
+          class="rounded-xl max-w-[85%] sm:max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
           :class="[
             m.from === 'me'
               ? 'bg-accent text-black self-end'
               : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start',
             !m.text && sending ? 'hidden' : '',
           ]"
-          :initial="{ opacity: 0, y: 10 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ duration: 0.25 }"
         >
-          <MarkdownBody :content="m.text" />
-          <div class="planner mt-2" v-if="m.from === 'ai' && m.text && m.text !== GREETING && !sending">
-            <ActionForm
+          <div class="flex gap-2 items-start"><div class="min-w-0 flex-1"><MarkdownBody :content="m.text" />
+          <ChatQuestions
+            v-for="call in m.calls?.filter(c => c.questionState && m.id === messages[messages.length - 1]?.id)"
+            :key="call.id" :call="call" :disabled="sending"
+            @answer="send($event)"
+          />
+          <ChatReview
+            v-for="call in m.calls?.filter(c => c.name === 'propose_action' && c.phase === 'done')"
+            :key="call.id"
+            :call="call"
+          />
+          </div>
+          <div class="planner flex items-center gap-2" v-if="m.text && m.text !== GREETING && !sending">
+            <ItemMenu label="Message">
+              <button @click="copyMessage(m)">Copy message</button>
+              <ActionForm v-if="m.from === 'ai'"
               label="Save to project"
               @open="prepareResearch"
               :action="() => saveResearch(m.text)"
               @saved="savedId = m.id"
-            >
+              >
               <label
                 >Project<select aria-label="Project" required v-model="project">
                   <option value="">Choose a project</option>
@@ -129,7 +134,12 @@
                 >Research title<input required maxlength="100" v-model.trim="researchTitle"
               /></label>
               <p>{{ projectStatus }}</p>
-            </ActionForm>
+              </ActionForm>
+            </ItemMenu>
+          </div>
+          </div>
+          <div v-if="copied === m.id || savedId === m.id">
+            <span role="status" v-if="copied === m.id">Copied</span>
             <span v-if="savedId === m.id" role="status"> Saved to project</span>
           </div>
         </div>
@@ -137,27 +147,27 @@
         <!-- transient tool / thinking status -->
         <div
           v-if="sending && status"
-          class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed bg-neutral-900 border border-white/15 text-zinc-400 self-start"
+          class="rounded-xl max-w-[85%] sm:max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed bg-neutral-900 border border-white/15 text-zinc-400 self-start"
         >
           <span class="inline-flex items-center gap-2">
-            <span class="w-1.5 h-1.5 bg-white inline-block animate-pulse"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-white inline-block animate-pulse"></span>
             {{ status }}
           </span>
         </div>
 
         <div
           v-if="error"
-          class="max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed border border-red-500/40 text-red-300 self-start"
+          class="rounded-xl max-w-[85%] sm:max-w-[75%] px-3.5 py-2 text-[12px] leading-relaxed border border-red-500/40 text-red-300 self-start"
         >
           {{ error }}
         </div>
       </div>
 
       <!-- composer -->
-      <div class="border-t border-white/15 shrink-0">
+      <div class="chat-composer border-t border-white/15 shrink-0">
         <!-- markdown toolbar -->
         <div class="flex flex-wrap items-center gap-1 px-3 pt-2">
-          <span class="mr-1 text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-500"
+          <span class="mr-1 text-xs font-medium text-zinc-500"
             >Markdown</span
           >
           <button
@@ -216,7 +226,7 @@
           <button
             class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-accent text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
             :disabled="sending || !draft.trim()"
-            @click="send"
+            @click="send()"
           >
             {{ sending ? '…' : 'Send' }}
           </button>
@@ -226,16 +236,16 @@
     <aside
       v-if="toolsOpen"
       aria-label="Tool activity"
-      class="absolute inset-0 z-10 xl:static xl:w-[34%] flex flex-col bg-neutral-950 border border-white/15 min-w-0"
+      class="absolute inset-0 z-10 xl:static min-h-0 flex flex-col bg-neutral-950 border border-white/15 min-w-0"
     >
       <header class="h-12 px-4 border-b border-white/15 flex items-center gap-2 shrink-0">
-        <h3 class="sora font-bold uppercase tracking-widest text-xs">Tool activity</h3>
+        <h3 class="font-semibold text-sm">Tool activity</h3>
         <span class="text-zinc-400 text-xs">{{ calls.length }}</span>
         <button class="ml-auto p-2" aria-label="Close tool activity" @click="toolsOpen = false">
           <Icon name="x" :size="15" />
         </button>
       </header>
-      <div class="overflow-auto grow p-3 space-y-3">
+      <div class="overflow-auto min-h-0 grow p-3 space-y-3">
         <p v-if="!calls.length" class="text-sm text-zinc-400 p-2">
           When the assistant uses a tool, its inputs and results appear here.
         </p>
@@ -278,6 +288,8 @@
 </template>
 
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { computed, nextTick, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue'
 import Icon from '../../components/Icon.vue'
 import ActionForm from './ActionForm.vue'
@@ -307,10 +319,18 @@ function saveResearch(body: string) {
 }
 import MarkdownBody from '../../components/MarkdownBody.vue'
 import { invalidate } from '../../lib/workspace'
+import ChatQuestions from './ChatQuestions.vue'
+import ChatReview from './ChatReview.vue'
 import { streamChat, type ToolEvent } from '../../lib/chatApi'
 
 const emit = defineEmits<{ unread: [value: boolean] }>()
-const toolsOpen = ref(window.innerWidth >= 1280)
+const wideScreen = matchMedia('(min-width: 80rem)')
+const toolsOpen = ref(wideScreen.matches)
+function closeOverlay() {
+  if (!wideScreen.matches) toolsOpen.value = false
+}
+wideScreen.addEventListener('change', closeOverlay)
+onBeforeUnmount(() => wideScreen.removeEventListener('change', closeOverlay))
 let visible = false
 function pretty(value?: string) {
   if (!value) return ''
@@ -433,6 +453,16 @@ const promptId = computed(() => activeThread.value?.promptId ?? null)
 const sortedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
 
 import { chatContext } from '../../lib/google'
+const copied = ref<number>()
+async function copyMessage(m: { id: number; text: string }) {
+  try {
+    await navigator.clipboard.writeText(m.text)
+    copied.value = m.id
+    setTimeout(() => { if (copied.value === m.id) copied.value = undefined }, 1800)
+  } catch {
+    error.value = 'Clipboard unavailable. Select the text and copy it manually.'
+  }
+}
 const draft = ref('')
 const sending = ref(false)
 const status = ref('')
@@ -552,13 +582,20 @@ function onComposerKeydown(event: KeyboardEvent) {
   void send()
 }
 
+let followReply = true
+function trackScroll() {
+  const el = scroller.value
+  if (el && visible) followReply = el.scrollHeight - el.clientHeight - el.scrollTop < 36
+}
+
 function scrollToBottom() {
+  followReply = true
   const el = scroller.value
   if (el) el.scrollTop = el.scrollHeight
 }
 
 function focusInput() {
-  if (visible) inputEl.value?.focus()
+  if (visible) inputEl.value?.focus({ preventScroll: true })
 }
 
 function persistNow() {
@@ -691,8 +728,8 @@ function when(timestamp: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-async function send() {
-  const text = draft.value.trim()
+async function send(answer?: string) {
+  const text = answer ?? draft.value.trim()
   const thread = activeThread.value
   if (!text || sending.value || !thread) return
 
@@ -701,7 +738,7 @@ async function send() {
   }
   thread.updatedAt = Date.now()
 
-  draft.value = ''
+  if (answer === undefined) draft.value = ''
   error.value = ''
   status.value = 'Thinking'
   sending.value = true
@@ -722,6 +759,14 @@ async function send() {
         thread.promptId = pid
       },
       onTool: (event) => {
+        if (event.name === 'read_gmail_attachment' && event.phase === 'done') {
+          window.dispatchEvent(new Event('syfu:pdf-request'))
+        }
+        if (event.name === 'ask_user' && event.phase === 'done' && event.result) {
+          const { questions } = JSON.parse(event.result)
+          event.questionState = { index: 0, answers: questions.map(() => ({ choices: [], text: '' })) }
+          if (!reply.text.trim()) reply.text = questions.length === 1 ? 'One question' : 'A few questions'
+        }
         reply.calls ??= []
         const entries = reply.calls
         const existing = entries.find((c) => c.id === event.id && c.phase === 'running')
@@ -735,7 +780,9 @@ async function send() {
       onToken: (chunk) => {
         status.value = ''
         reply.text += chunk
-        scrollToBottom()
+        void nextTick(() => {
+          if (visible && followReply) scrollToBottom()
+        })
       },
       onDone: (pid) => {
         thread.promptId = pid
@@ -766,9 +813,11 @@ async function send() {
     sending.value = false
     status.value = ''
     await nextTick()
-    scrollToBottom()
-    focusInput()
     autosize()
+    if (followReply) {
+      scrollToBottom()
+      focusInput()
+    }
     persistNow()
   }
 }
@@ -782,6 +831,13 @@ onDeactivated(() => {
 })
 document.addEventListener('visibilitychange', acknowledge)
 onBeforeUnmount(() => document.removeEventListener('visibilitychange', acknowledge))
+watch(chatContext, () => {
+  if (visible && chatContext.value) {
+    draft.value = [draft.value, chatContext.value].filter(Boolean).join('\n\n')
+    chatContext.value = ''
+    void nextTick(autosize)
+  }
+})
 onActivated(() => {
   if (chatContext.value) {
     draft.value = [draft.value, chatContext.value].filter(Boolean).join('\n\n')
@@ -796,3 +852,27 @@ onActivated(() => {
   })
 })
 </script>
+
+<style scoped>
+.chat-grid { grid-template-rows: minmax(0, 1fr) }
+.chat-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.chat-column > * { min-width: 0 }
+.chat-log { overscroll-behavior: contain; overflow-anchor: none }
+.chat-log > * { flex: none; min-width: 0 }
+.chat-composer :is(textarea, .overflow-y-auto) {
+  min-height: min(104px, 14dvh);
+  max-height: min(240px, 25dvh);
+}
+@media (max-height: 600px) {
+  .chat-composer > div:first-child {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .chat-composer > div:first-child > * { flex-shrink: 0 }
+}
+</style>

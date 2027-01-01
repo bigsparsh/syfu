@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full w-full flex flex-col bg-neutral-950 border border-white/15 min-h-0">
+  <div class="collection task-grid min-h-0">
     <!-- Toolbar -->
     <div class="min-h-11 flex flex-wrap py-2 items-center gap-3 px-3 border-b border-white/15 shrink-0">
       <Icon name="tasks" :size="15" class="text-white" />
@@ -25,14 +25,15 @@
     </div>
 
     <!-- Filter tabs -->
-    <div class="flex items-center gap-px bg-white/10 px-1 py-1 shrink-0">
+    <div v-glide="filter" class="glide flex flex-wrap items-center gap-1 border-b border-white/10 p-2">
       <button
         v-for="f in filters"
         :key="f.id"
-        class="px-3 h-7 text-[10px] font-bold uppercase tracking-wider"
+        class="px-3 h-8 text-[11px] font-medium rounded-lg"
         :class="
           filter === f.id ? 'bg-accent text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
         "
+        :aria-pressed="filter === f.id"
         @click="filter = f.id"
       >
         {{ f.label }}<span class="ml-1.5 text-[9px] tabular-nums opacity-70">{{ countFor(f.id) }}</span>
@@ -73,20 +74,18 @@
 
       <!-- rows -->
       <div
-        v-for="(task, i) in visibleTasks"
+        v-for="task in visibleTasks" v-actions
         :key="task.id"
-        v-motion
-         :data-found="task.id === $route.query.id || undefined" class="flex flex-wrap items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
+        :data-found="task.id === $route.query.id || undefined" class="flex flex-wrap items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
         :class="task.completed ? 'opacity-60' : ''"
-        :initial="{ opacity: 0, y: 10 }"
-        :animate="{ opacity: 1, y: 0 }"
-        :transition="{ duration: 0.35, delay: Math.min(i * 0.04, 0.3) }"
+        data-enter
       >
         <!-- complete toggle -->
         <button
           class="w-5 h-5 shrink-0 flex items-center justify-center border border-white/30"
           :class="task.completed ? 'bg-accent text-black' : 'text-white'"
           :title="task.completed ? 'Mark incomplete' : 'Mark complete'"
+          :aria-pressed="task.completed"
           @click="toggleComplete(task)"
         >
           <Icon :name="task.completed ? 'circleCheck' : 'circle'" :size="15" />
@@ -126,20 +125,11 @@
             :class="prioClass(task.priority)"
             >{{ labelFor(task.priority) }}</span
           >
-          <button
-            class="w-6 h-6 flex items-center justify-center border border-white/15 text-white"
-            title="Edit"
-            @click="openEdit(task)"
-          >
-            <Icon name="pencil" :size="12" />
-          </button>
-          <button
-            class="w-6 h-6 flex items-center justify-center border border-white/15 text-white"
-            title="Delete"
-            @click="removeTask(task)"
-          >
-            <Icon name="trash" :size="12" />
-          </button>
+          <ItemMenu label="Task">
+            <button @click="toggleComplete(task)">{{ task.completed ? 'Mark incomplete' : 'Mark complete' }}</button>
+            <button @click="openEdit(task)">Edit task</button>
+            <button class="danger" @click="removeTask(task)">Delete task</button>
+          </ItemMenu>
         </div>
       </div>
     </div>
@@ -147,7 +137,7 @@
     <transition name="slide">
       <form
         v-if="formOpen"
-        class="flex flex-wrap items-end gap-2 px-3 py-2.5 border-t border-white/15 bg-neutral-950"
+        class="task-fields px-3 py-2.5 border-t border-white/15 bg-neutral-950"
         @submit.prevent="submit"
       >
         <div class="flex flex-col min-w-0">
@@ -258,6 +248,8 @@
 </template>
 
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { useWorkspace, invalidate } from '../../lib/workspace'
 
 import PointsPanel from './PointsPanel.vue'

@@ -9,6 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from fastapi import FastAPI
 
 from syfu.api.routers.api import api_router
+from syfu.tools import workspace, attachments
 from syfu.core.db import init_db
 
 
@@ -45,6 +46,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 app.include_router(api_router)
+app.include_router(attachments.router, prefix="/api")
+app.include_router(workspace.router, prefix="/api")
 app.include_router(automation.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")
 

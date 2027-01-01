@@ -115,6 +115,9 @@ class PhaseOne(unittest.TestCase):
             self.assertEqual(client.put(path, json=dict(prefs, interests=["a"*31])).status_code, 422)
             self.assertEqual(client.put(path, json=prefs).json()["interests"], ["Art"])
             provider.assert_not_called()
+            self.assertEqual(client.post(path + "/refresh?topic=Art&topic=unknown").status_code, 422)
+            self.assertEqual(client.post(path + "/refresh?channel=unknown").status_code, 422)
+            provider.assert_not_called()
             uploads.assert_not_called()
             videos = provider.return_value.videos
             videos.return_value = [
@@ -130,6 +133,11 @@ class PhaseOne(unittest.TestCase):
                 self.assertEqual(client.post("/api/videos/abcdefghijk/summary").status_code, 503)
             self.assertEqual(client.post("/api/videos/12345678901/summary").status_code, 404)
             self.assertEqual({c.args[0] for c in videos.call_args_list}, {"Studio Art", "Art"})
+            videos.reset_mock()
+            self.assertEqual(client.post(path + "/refresh?topic=unknown").status_code, 422)
+            videos.assert_not_called()
+            self.assertEqual(client.post(path + "/refresh?topic=Art&topic=Art").status_code, 200)
+            self.assertEqual([c.args[0] for c in videos.call_args_list], ["Art"])
             videos.side_effect = TimeoutError
             with patch("syfu.api.routers.discovery.youtube_rows", side_effect=TimeoutError):
                 result = client.post(path + "/refresh").json()
@@ -146,7 +154,11 @@ class PhaseOne(unittest.TestCase):
             client.post(path + "/refresh")
             self.assertEqual(client.post(path + "/watch/abcdefghijk?weight=-1").json()["ratedCount"], 1)
             self.assertFalse(client.post(path + "/refresh").json()["picks"])
+            history = client.get(path + "/history").json()
+            self.assertEqual(history[0]["video"]["title"], "A & B")
+            self.assertFalse(history[0]["useful"])
             self.assertEqual(client.post(path + "/reset/ratings").json()["ratedCount"], 0)
+            self.assertEqual(client.get(path + "/history").json(), [])
             self.assertTrue(client.post(path + "/refresh").json()["picks"])
             client.put(path, json=dict(enabled=False, interests=[], channels=[]))
 
@@ -674,6 +686,93 @@ class ToolActivityTests(unittest.TestCase):
                 save.assert_not_called()
                 actions.remember("test","photos",actions.Action(key="p",title="Example",text="Notes"))
                 save.assert_called_once()
+
+    def test_workspace_tools(self):
+        info = agent.TOOLS_BY_NAME["workspace_info"]
+        for section in ("actions", "picks", "saved", "ratings", "video_settings", "notes",
+                        "memory_status", "alerts", "week", "quarter_board", "quarter_plan"):
+            result = info.invoke(dict(prompt_id="test", section=section))
+            self.assertIn("data", json.loads(result), section)
+        propose = agent.TOOLS_BY_NAME["propose_action"]
+        def draft(action, **params):
+            return propose.invoke(dict(prompt_id="test", action=action, params_json=json.dumps(params)))
+        self.assertTrue(draft("change_model", key="blocked").startswith("Error"))
+        self.assertTrue(draft("google_publish", account="unknown", service="gmail").startswith("Error"))
+        self.assertTrue(draft("unknown").startswith("Error"))
+        with patch("syfu.memory.create") as create:
+            command = json.loads(draft("create_note", title="Test", body="Body"))
+            request = dict(token=command.pop("token"), command=command)
+            create.assert_not_called()
+            self.assertEqual(client.post("/api/chat/review", json=request).status_code, 200)
+            self.assertEqual(client.post("/api/chat/review", json=request).status_code, 409)
+            create.assert_called_once()
+            command = json.loads(draft("create_note", title="Test", body="Body"))
+            command["params"]["body"] = "altered"
+            request = dict(token=command.pop("token"), command=command)
+            self.assertEqual(client.post("/api/chat/review", json=request).status_code, 409)
+            create.assert_called_once()
+
+    def test_google_tool_registration(self):
+        for name in ("list_google_access", "refresh_google_service", "search_google_workspace", "read_google_item"):
+            self.assertIn(name, agent.TOOLS_BY_NAME)
+
+    def test_interactive_questions_pause_and_resume(self):
+        from langchain_core.messages import AIMessage
+        from unittest.mock import Mock
+        model = Mock()
+        question = dict(question="Choose a day", kind="single", options=["Monday", "Tuesday"])
+        args = dict(questions=[question])
+        model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[dict(name="ask_user", args=args, id="question")]),
+            AIMessage(content="Tuesday selected"),
+        ]
+        thread = str(uuid4())
+        async def run():
+            events = [e async for e in agent.stream_agent("Ask me", thread)]
+            self.assertEqual(model.invoke.call_count, 1)
+            card = next(e for e in events if e.get("phase") == "done")
+            self.assertEqual(json.loads(card["result"]), args)
+            self.assertEqual(await agent.run_agent("Tuesday", thread), "Tuesday selected")
+            self.assertIn("Choose a day", str(model.invoke.call_args))
+        with patch.object(agent, "get_llm", return_value=model):
+            asyncio.run(run())
+        question["options"] = ["same", "Same"]
+        self.assertTrue(agent.TOOLS_BY_NAME["ask_user"].invoke(dict(**args, prompt_id=thread)).startswith("Error"))
+
+    def test_approval_stream(self):
+        from langchain_core.messages import AIMessage
+        from unittest.mock import Mock
+        model = Mock()
+        args = dict(action="create_note", params_json=json.dumps(dict(title="Test", body="Note")))
+        model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[dict(name="propose_action", args=args, id="note")]),
+            AIMessage(content="Review"),
+        ]
+        async def run():
+            return [e async for e in agent.stream_agent("Make a note", str(uuid4()))]
+        with patch.object(agent, "get_llm", return_value=model), patch("syfu.memory.create") as save:
+            events = asyncio.run(run())
+            card = next(e for e in events if "reviewToken" in e)
+            self.assertNotIn(card["reviewToken"], str(model.invoke.call_args))
+            save.assert_not_called()
+            response = client.post("/api/chat/review", json={"token": card["reviewToken"],
+                                                            "command": json.loads(card["result"])})
+            self.assertTrue(response.is_success)
+            save.assert_called_once()
+
+    def test_recheck_google_write(self):
+        account = dict(id="local", email="one@example.com", permissions=dict(
+            gmail=dict(read=True, ai=True, chat=True, write=True)))
+        params = dict(account=account["email"], service="gmail", title="Test",
+                      text="Example", to="two@example.com")
+        with patch("syfu.tools.google._accounts", return_value=[account]), patch(
+                "syfu.google_actions.publish") as send:
+            command = json.loads(agent.TOOLS_BY_NAME["propose_action"].invoke(dict(
+                action="google_publish", prompt_id="p", params_json=json.dumps(params))))
+            account["permissions"]["gmail"]["chat"] = False
+            request = dict(token=command.pop("token"), command=command)
+            self.assertEqual(client.post("/api/chat/review", json=request).status_code, 422)
+            send.assert_not_called()
 
     def test_live_graph_tool_events(self):
         from langchain_core.messages import AIMessage

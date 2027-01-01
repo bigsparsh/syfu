@@ -1,6 +1,9 @@
 import { createApp } from 'vue'
 import { MotionPlugin } from 'motion-v'
 import './style.css'
+import './layout.css'
+import './motion.css'
+import { glide, reveal } from './lib/motion'
 import App from './App.vue'
 import Landing from './Landing.vue'
 import { createWebHashHistory, createRouter } from 'vue-router'
@@ -13,7 +16,7 @@ import '@fontsource/space-grotesk'
 const routes = [
   { path: '/', component: Landing },
   {
-    path: '/dashboard/:section(home|projects|tasks|agendas|timetable|memory|settings|chat|analytics|suggestions|google)?',
+    path: '/dashboard/:section(home|projects|tasks|agendas|timetable|memory|settings|chat|analytics|suggestions|youtube|google)?',
     component: Dashboard,
   },
 ]
@@ -25,6 +28,8 @@ export const router = createRouter({
 
 const app = createApp(App)
 
+app.directive('glide', glide)
+app.directive('reveal', reveal)
 app.use(MotionPlugin)
 app.use(router)
 import { boot, desktop } from './lib/desktop'

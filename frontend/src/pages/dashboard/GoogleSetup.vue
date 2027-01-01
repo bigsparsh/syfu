@@ -166,8 +166,9 @@ function disconnect() {
         can also be logged and recalled.
       </p>
       <p>
-        Chat search lets the assistant search cached items for that service across enabled accounts
-        and send matches to Gemini. Leave it off for selected items only. SYFU checks before sending
+        Chat search lets the assistant refresh this service and send matching snippets to Gemini. For Gmail this includes online searches of older and archived mail.
+        Chat content also lets it open matching items and send text previews to Gemini. Photos
+        include imported details and saved analysis only. Results can remain in chat history. SYFU checks before sending
         mail, inviting people or changing Google files.
       </p>
       <div class="overflow-auto">
@@ -180,15 +181,16 @@ function disconnect() {
               <th>AI</th>
               <th>Memory</th>
               <th>Chat search</th>
+              <th>Chat content</th>
             </tr>
           </thead>
           <tbody v-for="group in serviceGroups" :key="group.name">
-            <tr><th scope="rowgroup" colspan="6" class="text-left py-2 text-blue-200">{{ group.name }}</th></tr>
+            <tr><th scope="rowgroup" colspan="7" class="text-left py-2 text-blue-200">{{ group.name }}</th></tr>
             <tr v-for="s in group.items" :key="s" class="border-t border-white/10">
               <td class="py-3">{{ names[s] }}</td>
               <td
-                v-for="k in ['read', 'write', 'ai', 'memory', 'chat'] as const"
-                :key="k" :data-permission="k === 'chat' ? 'Chat search' : k === 'ai' ? 'AI' : k"
+                v-for="k in ['read', 'write', 'ai', 'memory', 'chat', 'content'] as const"
+                :key="k" :data-permission="k === 'content' ? 'Chat content' : k === 'chat' ? 'Chat search' : k === 'ai' ? 'AI' : k"
                 class="text-center"
               >
                 <input
@@ -196,7 +198,7 @@ function disconnect() {
                   type="checkbox"
                   :aria-label="names[s] + ' ' + k"
                   v-model="flags[s][k]"
-                  :disabled="(k !== 'read' && !flags[s].read) || (k === 'chat' && !flags[s].ai)"
+                  :disabled="(k !== 'read' && !flags[s].read) || (k === 'chat' && !flags[s].ai) || (k === 'content' && (!flags[s].ai || !flags[s].chat))"
                 />
               </td>
             </tr>

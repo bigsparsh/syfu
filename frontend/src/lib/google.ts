@@ -18,7 +18,7 @@ export const serviceGroups: { name: string; items: Service[] }[] = [
   { name: 'Documents', items: ['docs', 'sheets', 'slides'] },
 ]
 export const services = serviceGroups.flatMap(group => group.items)
-export type Flags = { read: boolean; write: boolean; ai: boolean; memory: boolean; chat: boolean }
+export type Flags = { read: boolean; write: boolean; ai: boolean; memory: boolean; chat: boolean; content: boolean }
 export type Account = {
   id: string
   email: string
@@ -70,6 +70,6 @@ export async function google<T>(path = '', method = 'GET', body?: unknown) {
 export const accountFilter = ref('')
 export function blank() {
   return Object.fromEntries(
-    services.map((s) => [s, { read: false, write: false, ai: false, memory: false, chat: false }]),
+    services.map((s) => [s, { read: false, write: false, ai: false, memory: false, chat: false, content: false }]),
   ) as Record<Service, Flags>
 }

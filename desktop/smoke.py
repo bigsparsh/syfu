@@ -55,6 +55,19 @@ def smoke(app, temp):
             page.get_by_role("button", name="Home", exact=True).click()
             expect(page.get_by_text("Open tasks", exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            for width, height in [(1280, 720), (1024, 640)]:
+                page.set_viewport_size({"width": width, "height": height})
+                nav = page.get_by_role("navigation", name="Main")
+                expect(nav).to_be_visible()
+                assert nav.evaluate("el => el.scrollHeight <= el.clientHeight")
+                assert page.evaluate("document.documentElement.scrollHeight <= window.innerHeight")
+            page.get_by_role("button", name="Customize").click()
+            content = page.locator(".workspace-content")
+            assert content.evaluate("el => el.scrollHeight > el.clientHeight")
+            content.evaluate("el => el.scrollTop = el.scrollHeight")
+            assert content.evaluate("el => el.scrollTop > 0")
+            page.get_by_role("button", name="Done", exact=True).click()
+            page.set_viewport_size({"width":390, "height":844})
             page.get_by_role("button", name="Open menu").click()
             page.get_by_role("button", name="Settings", exact=True).click()
             expect(page.locator("aside[inert]")).to_have_count(1)
@@ -75,6 +88,7 @@ def smoke(app, temp):
             expect(page.get_by_label("Desktop OAuth JSON")).to_be_visible()
             page.set_viewport_size({"width":320, "height":760})
             expect(page.get_by_label("Gmail read")).to_be_visible()
+            expect(page.get_by_label("Gmail content")).to_be_disabled()
             assert page.locator(".permissions").evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
             page.set_viewport_size({"width":1280, "height":820})
             page.unroute("**/api/google")
@@ -86,6 +100,11 @@ def smoke(app, temp):
                 if path=="/api/google":
                     route.fulfill(json=dict(configured=True,accounts=[
                         dict(id="demo",email="demo@example.com",permissions=flags,auto=False,synced=0,error="")]))
+                elif path.endswith("/gmail/search"):
+                    assert route.request.post_data_json["query"] == "sample older_than:1y"
+                    more = route.request.post_data_json["page_token"]
+                    route.fulfill(json=dict(messages=[dict(id="m"+more, title="Old mail " + (more or "1"),
+                        text="Example")], next_page="" if more else "2"))
                 elif "/items/" in path:
                     route.fulfill(json=[dict(id="m",title="Trial message",text="Example",to="sample@example.com")])
                 elif "/content/" in path:
@@ -96,10 +115,34 @@ def smoke(app, temp):
                 else:
                     route.fulfill(json={})
             page.route("**/api/google**",google_mock)
+            pending = [dict(id="example", name="Document.pdf", subject="Test", sender="Test", hint="Use your supplied document password.")]
+            page.route("**/api/chat/attachments/pending", lambda r: r.fulfill(json=pending))
+            def unlock(route):
+                assert route.request.post_data_json == dict(id="example", password="sample-password")
+                pending.clear()
+                route.fulfill(json={"text":"Local PDF text"})
+            page.route("**/api/chat/attachments/unlock", unlock)
+            page.reload()
+            expect(page.get_by_text("Use your supplied document password.")).to_be_visible()
+            page.get_by_label("PDF password", exact=True).fill("sample-password")
+            page.get_by_role("button", name="Unlock locally").click()
+            expect(page.get_by_label("PDF excerpt")).to_have_value("Local PDF text")
+            assert "sample-password" not in page.evaluate("JSON.stringify(localStorage)")
+            page.get_by_role("dialog").get_by_role("button", name="Close").click()
+            page.unroute("**/api/chat/attachments/pending")
+            page.unroute("**/api/chat/attachments/unlock")
             page.reload()
             expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
+            page.get_by_label("Search Google items").fill("sample")
+            page.get_by_label("Mail age").select_option("older_than:1y")
+            page.get_by_role("button", name="Search Gmail", exact=True).click()
+            expect(page.get_by_text("Old mail 1")).to_be_visible()
+            page.get_by_role("button", name="Load more mail").click()
+            expect(page.get_by_text("Old mail 2")).to_be_visible()
+            page.get_by_role("button", name="Back to inbox").click()
             page.get_by_text("Trial message",exact=True).click()
-            page.get_by_role("button",name="Draft reply").click()
+            page.get_by_role("button",name="Google item actions").click()
+            page.get_by_role("menuitem",name="Draft reply").click()
             page.get_by_label("Content",exact=True).fill("Sample only")
             page.get_by_role("button",name="Review change").click()
             expect(page.get_by_role("button",name="Confirm and send")).to_be_visible()
@@ -110,6 +153,14 @@ def smoke(app, temp):
             for name in ["Calendar","Google Tasks","Photos","Drive","Docs","Sheets","Slides"]:
                 page.get_by_role("button",name=name,exact=True).click()
                 expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
+            page.get_by_role("button", name="Accounts & permissions").click()
+            page.get_by_role("button", name="demo@example.com").click()
+            expect(page.get_by_label("Gmail content")).to_be_disabled()
+            page.get_by_label("Gmail chat").check()
+            expect(page.get_by_label("Gmail content")).to_be_enabled()
+            page.get_by_label("Gmail content").check()
+            page.get_by_label("Gmail ai", exact=True).uncheck()
+            expect(page.get_by_label("Gmail content")).to_be_disabled()
             page.unroute("**/api/google**",google_mock)
             page.get_by_role("button", name="Settings",exact=True).click()
             page.get_by_role("link", name="Backup & recovery").click()

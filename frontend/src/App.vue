@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import PdfPrompt from './pages/dashboard/PdfPrompt.vue'
 import { desktop } from './lib/desktop'
 const router = useRouter()
 const welcome = ref(desktop && !localStorage.getItem('syfu.welcome'))
@@ -30,4 +31,5 @@ function start(settings: boolean) {
     </section>
   </main>
   <router-view v-else />
+  <PdfPrompt v-if="desktop && !welcome" />
 </template>

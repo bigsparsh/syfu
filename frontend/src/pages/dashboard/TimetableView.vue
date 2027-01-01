@@ -1,48 +1,47 @@
 <template>
-  <section class="planner flex flex-col gap-3">
-    <div class="flex gap-2">
-      <button class="act" :class="{primary: !quarters}" @click="quarters=false">Timeline</button>
-      <button class="act" :class="{primary: quarters}" @click="quarters=true">Quarters</button>
+  <section class="planner page-grid" data-item-group>
+    <div v-glide="quarters" class="segmented glide">
+      <button class="act" :aria-pressed="!quarters" :class="{primary: !quarters}" @click="quarters=false">Timeline</button>
+      <button class="act" :aria-pressed="quarters" :class="{primary: quarters}" @click="quarters=true">Quarters</button>
     </div>
     <QuarterView :tasks="tasks" :compact="!quarters" :day="selectedTimetable?.dayStartTime.slice(0,10) || quarterDay"
       @date="chooseDate" @open="quarters=true" />
     <template v-if="!quarters">
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="day-toolbar" v-actions :data-action-id="selectedTimetable && 'workday-' + selectedTimetable.id">
       <select aria-label="View day" v-model="selectedId">
         <option value="">Unassigned slots</option>
         <option v-for="day in timetables" :key="day.id" :value="day.id">
           {{ timetableLabel(day) }}
         </option>
       </select>
-      <ActionForm
-        v-for="day in [null, ...(selectedTimetable ? [selectedTimetable] : [])]"
-        :key="day?.id || 'new'"
-        :label="day ? 'Edit day' : 'New day'"
-        @open="startDay(day)"
-        :action="() => saveDay(day)"
-        @saved="load"
-      >
-        <label>Date<input type="date" required v-model="date" /></label>
-        <label>Start<input type="time" required v-model="start" /></label>
-        <label>End<input type="time" required v-model="end" /></label>
-      </ActionForm>
-      <ActionForm
-        v-if="selectedTimetable"
-        label="Delete day"
-        remove
-        :action="() => deleteTimetables([selectedId])"
-        @saved="load"
-        >Delete {{ timetableLabel(selectedTimetable) }} and all {{ visible.length }} slots?</ActionForm
-      >
+      <ItemMenu v-for="day in [null, ...(selectedTimetable ? [selectedTimetable] : [])]"
+        :key="day?.id || 'new'" label="Day" :inline="!day">
+        <ActionForm
+          :label="day ? 'Edit day' : 'New day'"
+          @open="startDay(day)"
+          :action="() => saveDay(day)"
+          @saved="load"
+        >
+          <label>Date<input type="date" required v-model="date" /></label>
+          <label>Start<input type="time" required v-model="start" /></label>
+          <label>End<input type="time" required v-model="end" /></label>
+        </ActionForm>
+        <ActionForm
+          v-if="day"
+          label="Delete day"
+          remove
+          :action="() => deleteTimetables([selectedId])"
+          @saved="load"
+          >Delete {{ timetableLabel(day) }} and all {{ visible.length }} slots?</ActionForm
+        >
+      </ItemMenu>
       <button class="act" @click="load">Refresh</button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="loading">Loading…</p>
-    <div v-if="rows.length" class="h-64 shrink-0 overflow-auto">
-      <TimetableGantt :rows="rows" :show-now="showNow" class="h-full" />
-    </div>
-    <div class="panel overflow-auto shrink-0 lg:shrink">
-      <div v-for="slot in [undefined, ...visible]" :class="{ 'found-item': slot?.id && slot?.id === $route.query.id }" :key="slot?.id || 'new'" class="line">
+    <TimetableGantt v-if="rows.length" :rows="rows" :show-now="showNow" />
+    <div class="panel slots-panel">
+      <div v-actions :data-action-id="slot?.id" v-for="slot in [undefined, ...visible]" :class="{ 'found-item': slot?.id && slot?.id === $route.query.id }" :key="slot?.id || 'new'" class="line">
         <div class="grow min-w-0 break-words">
           <h2>
             {{
@@ -62,40 +61,42 @@
             }}
           </p>
         </div>
-        <ActionForm
-          :label="slot ? 'Edit slot' : 'New slot'"
-          @open="startSlot(slot)"
-          :action="() => saveSlot(slot)"
-          @saved="load"
-        >
-          <label>Title<input required maxlength="40" v-model.trim="draft.title" /></label>
-          <label>Description<textarea maxlength="250" v-model="draft.description" /></label>
-          <label
-            >Day<select v-model="draft.table_id">
-              <option :value="null">Unassigned</option>
-              <option v-for="day in timetables" :key="day.id" :value="day.id">
-                {{ timetableLabel(day) }}
-              </option>
-            </select></label
+        <ItemMenu label="Slot" :inline="!slot">
+          <ActionForm
+            :label="slot ? 'Edit slot' : 'New slot'"
+            @open="startSlot(slot)"
+            :action="() => saveSlot(slot)"
+            @saved="load"
           >
-          <label>From<input type="time" required v-model="draft.timeFrom" /></label>
-          <label>To<input type="time" required v-model="draft.timeTo" /></label>
-          <div class="max-h-36 overflow-auto">
-            <h2>Linked tasks</h2>
-            <label v-for="task in tasks" :key="task.id"
-              ><input type="checkbox" :value="task.id" v-model="draft.task_ids" />
-              {{ task.title }}</label
+            <label>Title<input required maxlength="40" v-model.trim="draft.title" /></label>
+            <label>Description<textarea maxlength="250" v-model="draft.description" /></label>
+            <label
+              >Day<select v-model="draft.table_id">
+                <option :value="null">Unassigned</option>
+                <option v-for="day in timetables" :key="day.id" :value="day.id">
+                  {{ timetableLabel(day) }}
+                </option>
+              </select></label
             >
-          </div>
-        </ActionForm>
-        <ActionForm
-          v-if="slot"
-          label="Delete slot"
-          remove
-          :action="() => deleteTimeSlots([slot!.id])"
-          @saved="load"
-          >Delete {{ slot.title }}?</ActionForm
-        >
+            <label>From<input type="time" required v-model="draft.timeFrom" /></label>
+            <label>To<input type="time" required v-model="draft.timeTo" /></label>
+            <div class="max-h-36 overflow-auto">
+              <h2>Linked tasks</h2>
+              <label v-for="task in tasks" :key="task.id"
+                ><input type="checkbox" :value="task.id" v-model="draft.task_ids" />
+                {{ task.title }}</label
+              >
+            </div>
+          </ActionForm>
+          <ActionForm
+            v-if="slot"
+            label="Delete slot"
+            remove
+            :action="() => deleteTimeSlots([slot!.id])"
+            @saved="load"
+            >Delete {{ slot.title }}?</ActionForm
+          >
+        </ItemMenu>
       </div>
     </div>
     </template>
@@ -103,6 +104,8 @@
 </template>
 
 <script setup lang="ts">
+import ItemMenu from './ItemMenu.vue'
+import { vActions } from './itemActions'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'
@@ -291,3 +294,21 @@ useWorkspace(async () => {
   document.querySelector('.found-item, [data-found]')?.scrollIntoView({ block: 'center' })
 })
 </script>
+
+<style scoped>
+.day-toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 330px);
+  grid-auto-columns: max-content;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 8px;
+}
+.planner .day-toolbar select { width: 100%; margin: 0 }
+.slots-panel > .line:first-child { border: 0; padding: 0 }
+.slots-panel h2 { margin: 0 }
+@media (max-width: 780px) {
+  .day-toolbar { grid-template-columns: repeat(2, minmax(0,1fr)); grid-auto-flow: row }
+  .day-toolbar select { grid-column: 1/-1 }
+}
+</style>
