@@ -12,14 +12,31 @@ from syfu.api.routers.api import api_router
 from syfu.core.db import init_db
 
 
+async def google_schedule():
+    import logging
+    from syfu.google_sync import due_sync
+    while True:
+        try:
+            await asyncio.to_thread(due_sync)
+        except Exception:
+            logging.warning("Google sync interrupted. Retrying next minute.")
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     memory.initialize()
     job = asyncio.create_task(memory.schedule())
+    from syfu import google_auth
+    google_job = asyncio.create_task(google_schedule()) if google_auth.active else None
     try:
         yield
     finally:
+        if google_job:
+            google_job.cancel()
+            with suppress(asyncio.CancelledError):
+                await google_job
         job.cancel()
         with suppress(asyncio.CancelledError):
             await job

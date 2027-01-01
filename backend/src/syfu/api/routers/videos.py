@@ -82,6 +82,12 @@ def free_window(session, video, window, now):
                 raise
             continue
         busy = [(s.timeFrom, s.timeTo) for s in table.time_table_slots] if table else []
+        from syfu.quarters import reserve
+        occupied = [(datetime.combine(day, a), datetime.combine(day, b)) for a,b in busy]
+        from syfu.google_sync import events
+        occupied.extend((a, min(b,end)) for a,b,_ in events(day) if a < end)
+        reserve(session, day, cursor, occupied, set())
+        busy = [(a.time(), b.time()) for a,b in occupied]
         busy.extend((time.fromisoformat(t["start"]), time.fromisoformat(t["end"])) for t in tasks)
         for left, right in sorted(busy):
             if cursor + length <= datetime.combine(day, left):

@@ -36,4 +36,35 @@ aside before running Install again. For removal, quit and remove the app folder
 and launcher shortcut. Remove the Gemini key in Settings before uninstalling.
 Removing application files leaves your data and backups intact.
 
-This local development build is unsigned. No cloud sync or automatic updates.
+This local development build is unsigned. Workspace backups and application updates are manual.
+
+## Google Workspace
+
+Open Google in the desktop sidebar. Enable the APIs you want in a Google Cloud
+project and configure the OAuth audience and test users. Use a Desktop app
+OAuth client. Import its downloaded JSON in the setup wizard. Never commit this
+file. Choose permissions per service, select Connect Google, then finish sign-in
+in the browser. The callback uses a temporary 127.0.0.1 port. Reconnect to
+expand access. Google may require verification or restrict access to test users.
+
+Enable Gmail API, Calendar API, Tasks API and Photos Picker API as needed.
+Docs, Sheets and Slides each need their own API plus Drive API for listings.
+Refresh tokens and client configuration use the OS credential store. Google
+data is cached in an unencrypted google.db file outside the backup archive.
+Restoring a backup requires reconnecting accounts and reselecting photos.
+Disconnect removes local Google cache and credentials for that account. Revoke
+the Google grant separately at https://myaccount.google.com/connections.
+
+Sync now refreshes the latest 20 inbox messages, 31 days of primary calendar
+events, the first 100 default-list tasks, and up to 100 recent files per tab.
+Optional scheduled reads run every 15 minutes while the server runs. Photos
+are selected manually, up to 50 per import. Text previews cover plain text,
+document paragraphs, the first sheet's A1:Z200 range and slide text boxes.
+The file actions create text files or create and append to native Google files.
+Google writes require review. A local task or calendar slot copied to Google
+is a separate record. Later edits to the original do not silently propagate.
+
+AI analysis sends selected content to Gemini. Chat search can send matching
+cached snippets from every account that grants that permission. Explicitly
+imported workspace records, chat logs and saved memories follow the normal
+workspace backup and retention settings even after disconnect.

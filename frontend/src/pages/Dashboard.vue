@@ -56,6 +56,7 @@
         <HomeView v-if="active === 'home'" class="lg:h-full" />
         <TasksView v-else-if="active === 'tasks'" class="lg:h-full" />
         <MemoryView v-else-if="active === 'memory'" />
+        <GoogleHub v-else-if="active === 'google'" />
         <SettingsView v-else-if="active === 'settings'" />
         <AgendasView v-else-if="active === 'agendas'" />
         <ProjectsView v-else-if="active === 'projects'" class="lg:h-full" />
@@ -75,6 +76,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { preferences } from '../lib/workspace'
 import MemoryView from './dashboard/MemoryView.vue'
+import GoogleHub from './dashboard/GoogleHub.vue'
 import SettingsView from './dashboard/SettingsView.vue'
 import AgendasView from './dashboard/AgendasView.vue'
 import Sidebar from './dashboard/Sidebar.vue'
@@ -101,6 +103,7 @@ const onSelect = (id: string) => {
 }
 
 const titles: Record<string, string> = {
+  google: 'Google Workspace',
   agendas: 'Agendas',
   memory: 'Memory',
   settings: 'Settings',

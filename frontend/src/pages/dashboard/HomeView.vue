@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import VideoPicks from './VideoPicks.vue'
+import GoogleOverview from './GoogleOverview.vue'
+import { desktop } from '../../lib/desktop'
 import { computed, ref, onUnmounted } from 'vue'
 import { today, useWorkspace } from '../../lib/workspace'
 import { listTasks, type Task } from '../../lib/tasksApi'
@@ -119,6 +121,7 @@ const next = computed(() =>
           </RouterLink>
         </section>
       </div>
+      <GoogleOverview v-if="desktop" />
       <VideoPicks />
     </template>
   </div>

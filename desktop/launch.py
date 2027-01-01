@@ -49,6 +49,7 @@ def serve(sock, args, root):
     from starlette.background import BackgroundTask
     from syfu.main import app
     from syfu import provider
+    from syfu import google_auth, google_actions
 
     host = "127.0.0.1:" + str(sock.getsockname()[1])
     origin = "http://" + host
@@ -56,6 +57,8 @@ def serve(sock, args, root):
     entry = "/open/" + secrets.token_urlsafe(32)
     last_seen = time.monotonic()
     app.include_router(provider.router, prefix="/api")
+    google_auth.active = True
+    app.include_router(google_auth.router, prefix="/api")
 
     @app.middleware("http")
     async def authorize(request: Request, call_next):
@@ -134,6 +137,8 @@ def main():
     with socket.socket() as sock:
         if sys.platform == "win32":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", args.port))
         except OSError:

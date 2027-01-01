@@ -82,7 +82,8 @@ def draft(session, request, now):
         raise HTTPException(422, "Choose a working day with time remaining.")
     if start < now:
         start = now.replace(second=0, microsecond=0) + timedelta(minutes=5-now.minute % 5)
-    busy, assigned = [], set()
+    from syfu.google_sync import events
+    busy, assigned = [(a,b) for a,b,_ in events(day)], set()
     for slot, owner in bookings(session):
         when = owner.dayStartTime.date()
         finish = datetime.combine(when, slot.timeTo)
@@ -90,6 +91,9 @@ def draft(session, request, now):
             assigned.update(slot.task_ids)
         if when == day:
             busy.append((datetime.combine(day, slot.timeFrom), finish))
+    from syfu.quarters import Assignment, reserve
+    reserve(session, day, start, busy, assigned)
+    assigned.update(session.scalars(select(Assignment.task_id)))
     pending = [t for t in session.scalars(select(Task).where(Task.completed.is_(False)))
                if t.id not in assigned and (not t.assocDate or t.assocDate < end)]
     priority = {"important": 0, "do_it": 1, "chill": 2}

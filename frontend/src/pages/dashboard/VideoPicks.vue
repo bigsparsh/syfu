@@ -2,9 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import VideoActions from './VideoActions.vue'
+import { quarterNow } from '../../lib/quarters'
+const fitQuarter = ref(false)
 
 defineProps<{ settings?: boolean }>()
 interface Video {
+  interest?: string
+  creator?: string
+  published?: string
+  approximate?: boolean
+  latest?: boolean
+  checked?: string
   id: string
   title: string
   channel: string
@@ -34,17 +42,38 @@ const message = ref('')
 const later = ref(false)
 const minutes = ref(0)
 const favoritesOnly = ref(false)
+const newestFirst = ref(false)
+const failed = ref<Record<string, number>>({})
+const stamp = (video: Video) => Date.parse(video.published || '') || 0
+function freshness(video: Video) {
+  if (video.latest && video.checked && !later.value &&
+      Date.now() - Date.parse(video.checked) < 86400000) return 'Latest upload'
+  if (!stamp(video)) return 'Date unavailable'
+  return Date.now() - stamp(video) <= 30 * 86400000 ? 'Recent' : 'Earlier'
+}
+function publishedLabel(video: Video) {
+  if (!stamp(video)) return ''
+  const days = Math.floor((Date.now() - stamp(video)) / 86400000)
+  if (!video.approximate) return new Date(stamp(video)).toLocaleDateString(undefined, {dateStyle: 'medium'})
+  if (days < 1) return 'Within 24 hours'
+  const [amount, unit] = days >= 365 ? [Math.floor(days / 365), 'year'] as const
+    : days >= 30 ? [Math.floor(days / 30), 'month'] as const : [days, 'day'] as const
+  return 'About ' + amount + ' ' + unit + (amount === 1 ? '' : 's') + ' ago'
+}
 const allVideos = computed(() => (later.value ? feed.value?.saved : feed.value?.picks) ?? [])
 const normalize = (name: string) => name.toLowerCase().replace(/^@/, '')
 const videos = computed(() => {
   const favorites = new Set(feed.value?.channels.map(normalize))
-  return allVideos.value.filter(video => {
-    if (favoritesOnly.value && !favorites.has(normalize(video.channel))) return false
-    if (!minutes.value) return true
+  const matches = allVideos.value.filter(video => {
+    if (favoritesOnly.value && !favorites.has(normalize(video.channel)) &&
+        !favorites.has(normalize(video.creator || ''))) return false
+    const limit = fitQuarter.value && quarterNow.value?.active != null ? quarterNow.value.minutes : minutes.value
+    if (!limit && !(fitQuarter.value && quarterNow.value?.active != null)) return true
     if (!/^\d+(:[0-5]\d){1,2}$/.test(video.duration)) return false
     const seconds = video.duration.split(':').reduce((n, part) => n * 60 + Number(part), 0)
-    return seconds <= minutes.value * 60
+    return seconds <= limit * 60
   })
+  return newestFirst.value ? matches.sort((a, b) => stamp(b) - stamp(a)) : matches
 })
 const split = (value: string) => value.split(/[,\n]/).map(x => x.trim()).filter(Boolean)
 
@@ -114,7 +143,8 @@ onMounted(() => request('', 'GET'))
           <input v-model="channels" placeholder="3Blue1Brown, Veritasium" />
         </label>
         <p>Separate names with commas. Use up to 12 per field and 30 characters per name.
-          Channel names guide the search. Other creators may appear.</p>
+          Use exact @handles to check latest uploads. Other creators may appear.
+          When enabled, thumbnails load from YouTube on Home.</p>
         <div v-if="feed.options.length">
           <h2>Learning goals</h2>
           <p>Include up to 12 project or agenda titles in searches. Renamed titles need your approval again.</p>
@@ -162,21 +192,46 @@ onMounted(() => request('', 'GET'))
         {{ [...feed.goals, ...feed.interests, ...feed.channels].join(' · ') }}
       </p>
       <div v-if="allVideos.length" class="flex flex-wrap items-center gap-4 mt-3">
-        <select aria-label="Video length" v-model="minutes">
+        <label v-if="quarterNow?.active != null">
+          <input type="checkbox" v-model="fitQuarter" /> Fits Q{{ quarterNow.active + 1 }} · {{ quarterNow.minutes }} min free now
+        </label>
+        <select aria-label="Video length" :disabled="fitQuarter && quarterNow?.active != null" v-model="minutes">
           <option :value="0">Any length</option>
           <option v-for="n in [5, 10, 20, 30, 60]" :key="n" :value="n">Up to {{ n }} min</option>
         </select>
         <label v-if="feed.channels.length">
           <input type="checkbox" v-model="favoritesOnly" /> My channels only
         </label>
+        <label><input type="checkbox" v-model="newestFirst" /> Newest first</label>
         <p v-if="!videos.length">No matches. Try a longer time or clear the channel filter.</p>
       </div>
       <div class="grid gap-3 mt-3 sm:grid-cols-2 xl:grid-cols-3" v-if="videos.length">
         <article v-for="video in videos" :key="video.id" class="border border-white/15 p-4 min-w-0 flex flex-col gap-3">
-          <span class="text-xs text-sky-300 break-words">Based on {{ video.reason }}</span>
-          <a class="font-semibold break-words hover:underline" target="_blank" rel="noopener noreferrer"
-            :href="'https://www.youtube.com/watch?v=' + video.id">{{ video.title }} ↗</a>
-          <p class="break-words">{{ [video.channel, video.duration].filter(Boolean).join(' · ') }}</p>
+          <a class="group font-semibold break-words" target="_blank" rel="noopener noreferrer"
+            :href="'https://www.youtube.com/watch?v=' + video.id">
+            <div class="relative aspect-video overflow-hidden bg-zinc-900 grid place-items-center mb-3">
+              <img v-if="feed.enabled && (failed[video.id] || 0) < 2" alt="" loading="lazy"
+                referrerpolicy="no-referrer" class="absolute inset-0 size-full object-cover transition-transform group-hover:scale-105"
+                :src="'https://i.ytimg.com/vi/' + video.id + (failed[video.id] ? '/hqdefault.jpg' : '/mqdefault.jpg')"
+                @error="failed[video.id] = (failed[video.id] || 0) + 1" />
+              <span v-else aria-hidden="true" class="text-zinc-400 text-2xl">▶</span>
+              <span v-if="video.duration" aria-hidden="true" class="absolute right-2 bottom-2 bg-black/90 px-2 py-1 text-xs tabular-nums">{{ video.duration }}</span>
+            </div>
+            <span class="group-hover:underline">{{ video.title }} ↗</span>
+          </a>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2 py-1 font-semibold" :title="freshness(video) === 'Latest upload'
+              ? 'Latest on the creator’s Videos tab when checked ' + new Date(video.checked!).toLocaleString()
+              : 'Recent means published within the past 30 days'"
+              :class="freshness(video) === 'Latest upload' ? 'bg-emerald-400/15 text-emerald-300'
+                : freshness(video) === 'Recent' ? 'bg-sky-400/15 text-sky-300' : 'bg-zinc-800 text-zinc-300'">
+              {{ freshness(video) }}
+            </span>
+            <span class="text-zinc-400">{{ publishedLabel(video) }}</span>
+            <span class="sr-only">{{ video.duration }}</span>
+          </div>
+          <p class="break-words">{{ video.channel }}</p>
+          <span class="text-xs text-sky-300 break-words">{{ video.interest ? 'Matches ' + video.interest : video.creator ? 'From your channels' : 'Based on ' + video.reason }}</span>
           <VideoActions :id="video.id" :duration="video.duration" :disabled="busy"
             @rate="request('/watch/' + video.id + '?weight=' + $event)" />
           <div class="flex flex-wrap gap-2 mt-auto">

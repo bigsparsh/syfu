@@ -2,6 +2,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from html import unescape
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import urlopen
@@ -13,6 +14,7 @@ from sqlalchemy import JSON, delete, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 import syfu.core.db as database
+from syfu.uploads import publication, uploads
 from syfu.models.base import Base
 from syfu.models.task import Interest, Youtube
 from syfu.models.project import Project
@@ -141,7 +143,7 @@ def video_id(url):
 
 
 def youtube_rows(query):
-    url = "https://www.youtube.com/results?" + urlencode({"search_query": query})
+    url = "https://www.youtube.com/results?" + urlencode({"search_query": query, "hl": "en"})
     with urlopen(url, timeout=7) as response:
         html = response.read(4_000_000).decode("utf-8", "replace")
     # Public results can change format or return a consent page.
@@ -161,6 +163,7 @@ def youtube_rows(query):
                 "title": "".join(r.get("text", "") for r in video.get("title", {}).get("runs", [])),
                 "uploader": "".join(r.get("text", "") for r in video.get("ownerText", {}).get("runs", [])),
                 "duration": video.get("lengthText", {}).get("simpleText"),
+                "published": video.get("publishedTimeText", {}).get("simpleText"),
             })
     return rows
 
@@ -187,7 +190,8 @@ def normalize(rows, query):
             if key and title:
                 videos.append(dict(id=key, title=title[:180], reason=query,
                                    channel=str(row.get("uploader") or "")[:80],
-                                   duration=str(row.get("duration") or "")[:12]))
+                                   duration=str(row.get("duration") or "")[:12],
+                                   **publication(row.get("published"))))
         except (ValueError, AttributeError):
             continue
     return videos
@@ -195,15 +199,50 @@ def normalize(rows, query):
 
 def rank(videos, channels, ratings, previous):
     favorites = {c.casefold().lstrip("@") for c in channels}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
 
     def score(video):
         channel = video["channel"].casefold().lstrip("@")
         affinity = sum(r["weight"] * (
             2 * bool(channel and channel == r["channel"]) + (r["reason"] == video["reason"])
         ) for r in ratings)
-        return (video["id"] in previous, -(3 * (channel in favorites) + max(-6, min(6, affinity))))
+        preferred = channel in favorites or bool(video.get("creator"))
+        fresh = video.get("published", "") >= cutoff
+        points = 4 * fresh + 3 * preferred + max(-6, min(6, affinity))
+        return (not video.get("interest"), not video.get("latest"), video["id"] in previous, -points)
 
-    return sorted(videos, key=score)[:6]
+    newest = sorted(videos, key=lambda v: v.get("published", ""), reverse=True)
+    ordered = sorted(newest, key=score)
+    # Leave room for topic matches alongside direct channel uploads.
+    direct = [v for v in ordered if v.get("creator") and not v.get("latest") and not v.get("interest")]
+    return ([v for v in ordered if v not in direct[2:]] + direct[2:])[:6]
+
+
+def search_batch(interests, goals, channels, offset):
+    def rotate(values):
+        if not values:
+            return []
+        start = offset % len(values)
+        return values[start:] + values[:start]
+
+    interests, goals, channels = map(rotate, (interests, goals, channels))
+    topics = interests + goals
+    if not topics:
+        return channels[:3]
+    # Always give a standalone interest query the first search slot.
+    mixed = [f"{name} {topics[i % len(topics)]}" for i, name in enumerate(channels)]
+    queries = interests[:1] + goals[:1] + interests[1:2] + mixed + topics
+    return list(dict.fromkeys(queries))[:3]
+
+
+def mark_interest(item, interests):
+    title = item.get("title", "").casefold()
+    for topic in interests:
+        if item["reason"].casefold() == topic.casefold() or re.search(
+            r"(?<!\w)" + re.escape(topic.casefold()) + r"(?!\w)", title
+        ):
+            item["interest"] = topic
+            break
 
 
 @router.post("/refresh")
@@ -214,20 +253,15 @@ def refresh():
             raise HTTPException(403, "Enable video suggestions in Settings first.")
         state = snapshot(session, feed)
         revision, offset = feed.revision, feed.offset
-    topics = [g.split(" · ", 1)[1] for g in state["goals"]] + state["interests"]
+    goals = [g.split(" · ", 1)[1] for g in state["goals"]]
     channels = state["channels"]
-    # Rotate across all terms, mixing creator-specific and broad searches.
-    queries = []
-    for i in range(max(len(topics), len(channels))):
-        if i < len(channels):
-            queries.append(" ".join([channels[i], topics[i % len(topics)]] if topics else [channels[i]]))
-        if i < len(topics):
-            queries.append(topics[i])
-    if not queries:
+    batch = search_batch(state["interests"], goals, channels, offset)
+    if not batch:
         raise HTTPException(422, "Add an interest or channel first.")
-    queries = list(dict.fromkeys(queries))
-    batch = (queries * 2)[offset % len(queries):][:min(3, len(queries))]
+    selected = (channels * 2)[offset % len(channels):][:min(3, len(channels))] if channels else []
+    checks = [pool.submit(uploads, name) for name in selected]
     groups = list(pool.map(search, batch))
+    channel_rows = [job.result() for job in checks]
     with Session(database.db) as session, session.begin():
         feed = writable(session)
         if revision != feed.revision or not feed.enabled:
@@ -240,14 +274,28 @@ def refresh():
             for group in groups:
                 if position < len(group) and group[position]["id"] not in excluded:
                     item = group[position]
-                    candidates.setdefault(item["id"], item)
-        feed.offset += len(batch) if len(queries) > 3 else 1
+                    mark_interest(item, state["interests"])
+                    prior = candidates.get(item["id"])
+                    if prior is None or (item.get("interest") and not prior.get("interest")):
+                        candidates[item["id"]] = item
+        for rows in channel_rows:
+            for item in rows:
+                if item["id"] not in excluded:
+                    existing = candidates.get(item["id"], {})
+                    if existing.get("interest"):
+                        item = {**item, "interest": existing["interest"], "reason": existing["reason"]}
+                    else:
+                        mark_interest(item, state["interests"])
+                    candidates[item["id"]] = item
+        feed.offset += 1
         feed.revision += 1
         if candidates:
             feed.picks = rank(candidates.values(), channels, ratings, previous)
         result = snapshot(session, feed)
         if not candidates:
             result["notice"] = "No new videos found. Try another search or edit your interests."
+        elif not all(channel_rows):
+            result["notice"] = "Some channel uploads couldn’t be verified. Try the creator’s exact @handle."
         elif not all(groups):
             result["notice"] = "Some searches returned no videos."
         return result

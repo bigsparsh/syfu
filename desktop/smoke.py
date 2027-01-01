@@ -52,6 +52,43 @@ def smoke(app, temp):
             page.get_by_label("Model override").fill("test-model")
             page.get_by_text("Save provider").click()
             expect(page.get_by_text("Configuration saved.")).to_be_visible()
+            page.get_by_role("button",name="Google",exact=True).click()
+            expect(page.get_by_text("Connect Google · Desktop setup")).to_be_visible()
+            expect(page.get_by_label("Desktop OAuth JSON")).to_be_visible()
+            services=["gmail","calendar","tasks","photos","drive","docs","sheets","slides"]
+            flags={s:dict(read=True,write=s!="photos",ai=True,memory=False) for s in services}
+            actions=[]
+            def google_mock(route):
+                path=urlsplit(route.request.url).path
+                if path=="/api/google":
+                    route.fulfill(json=dict(configured=True,accounts=[
+                        dict(id="demo",email="demo@example.com",permissions=flags,auto=False,synced=0,error="")]))
+                elif "/items/" in path:
+                    route.fulfill(json=[dict(id="m",title="Trial message",text="Example",to="sample@example.com")])
+                elif "/content/" in path:
+                    route.fulfill(json={"text":"Preview body"})
+                elif "/publish/" in path:
+                    actions.append(route.request.post_data_json)
+                    route.fulfill(json={"id":"sent"})
+                else:
+                    route.fulfill(json={})
+            page.route("**/api/google**",google_mock)
+            page.reload()
+            expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
+            page.get_by_text("Trial message",exact=True).click()
+            page.get_by_role("button",name="Draft reply").click()
+            page.get_by_label("Content",exact=True).fill("Sample only")
+            page.get_by_role("button",name="Review change").click()
+            expect(page.get_by_role("button",name="Confirm and send")).to_be_visible()
+            assert not actions
+            page.get_by_role("button",name="Confirm and send").click()
+            expect(page.get_by_text("Google accepted the change.")).to_be_visible()
+            assert len(actions)==1 and actions[0]["confirmed"]
+            for name in ["Calendar","Google Tasks","Photos","Drive","Docs","Sheets","Slides"]:
+                page.get_by_role("button",name=name,exact=True).click()
+                expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
+            page.unroute("**/api/google**",google_mock)
+            page.get_by_role("button", name="Settings",exact=True).click()
             assert page.request.post(origin+"/api/tasks",data={"tasks":[{"title":"Before"}]}).ok
             prefs = dict(enabled=True, interests=["Math"], channels=["3Blue1Brown"])
             assert page.request.put(origin+"/api/discovery", data=prefs).ok
@@ -60,6 +97,7 @@ def smoke(app, temp):
             file.value.save_as(backup)
             with ZipFile(backup) as archive:
                 assert "main.db" in archive.namelist() and "model.txt" in archive.namelist()
+                assert "google.db" not in archive.namelist()
                 assert archive.testzip() is None
             assert page.request.post(origin+"/api/tasks",data={"tasks":[{"title":"After"}]}).ok
             assert page.request.put(origin+"/api/discovery", data=dict(prefs, enabled=False)).ok

@@ -88,10 +88,14 @@ def workflows(page, base):
     click("Save settings")
     page.reload()
     expect(page.get_by_label("Start", exact=True)).to_have_value("08:30")
-    with patch("syfu.api.routers.discovery.DDGS") as provider:
+    page.route("https://i.ytimg.com/**", lambda r: r.fulfill(status=404))
+    with patch("syfu.api.routers.discovery.DDGS") as provider, patch(
+        "syfu.api.routers.discovery.uploads", return_value=[]
+    ):
         provider.return_value.videos.return_value = [
             {"title": name, "content": "https://www.youtube.com/watch?v=" + key,
              "duration": "9:52" if name.startswith("Vector") else "1:00:00",
+             "published": "2d ago" if name.startswith("Vector") else "2018-01-01",
              "uploader": "3Blue1Brown" if name.startswith("Vector") else "Other"}
             for name, key in [("Vector basics", "abcdefghijk"), ("Matrix basics", "12345678901")]
         ]
@@ -106,6 +110,11 @@ def workflows(page, base):
         expect(page.get_by_text("Math · 3Blue1Brown")).to_be_visible()
         provider.assert_not_called()
         click("Find videos")
+        expect(page.get_by_text("Recent", exact=True)).to_be_visible()
+        expect(page.get_by_text("Earlier", exact=True)).to_be_visible()
+        page.get_by_label("Newest first").check()
+        expect(page.get_by_role("article").first).to_contain_text("Vector basics")
+        expect(page.get_by_role("article").first.locator("img")).to_have_count(0)
         page.get_by_label("Video length").select_option(label="Up to 10 min")
         expect(page.get_by_role("article")).to_have_count(1)
         page.get_by_label("Video length").select_option(label="Any length")
@@ -151,6 +160,28 @@ def workflows(page, base):
         expect(page.get_by_text("Set up suggestions")).to_have_count(0)
         expect(page.get_by_text("Find videos")).to_have_count(0)
     click("Timetable")
+    click("Quarters")
+    page.get_by_label("Quarter date").fill("2096-02-03")
+    click("Quarter settings")
+    page.get_by_label("Q1 name").fill("Deep work")
+    click("Save quarter settings")
+    expect(page.get_by_text("Q1 · Deep work")).to_be_visible()
+    page.get_by_label("Q1 goal").fill("Finish docs")
+    click("Save daily goals")
+    page.get_by_label("Open task",exact=True).select_option(label="Write docs")
+    page.get_by_label("Minutes",exact=True).fill("35")
+    click("Assign task")
+    expect(page.get_by_text("Write docs · 35m")).to_be_visible()
+    page.get_by_label("Drag Write docs").drag_to(page.get_by_text("Q2 · Build", exact=True))
+    expect(page.get_by_label("Move Write docs")).to_have_value("1")
+    click("Timeline")
+    expect(page.get_by_text("Flexible tasks",exact=False)).to_be_visible()
+    click("Open quarters")
+    expect(page.get_by_label("Q1 goal")).to_have_value("Finish docs")
+    page.get_by_label("Move Write docs").select_option(label="Unassign")
+    expect(page.get_by_label("Move Write docs")).to_have_count(0)
+    click("Today")
+    click("Timeline")
     click("New day")
     expect(dialog.get_by_label("Start")).to_have_value("08:30")
     save()

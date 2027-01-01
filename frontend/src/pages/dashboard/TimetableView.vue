@@ -1,5 +1,12 @@
 <template>
   <section class="planner flex flex-col gap-3">
+    <div class="flex gap-2">
+      <button class="act" :class="{primary: !quarters}" @click="quarters=false">Timeline</button>
+      <button class="act" :class="{primary: quarters}" @click="quarters=true">Quarters</button>
+    </div>
+    <QuarterView :tasks="tasks" :compact="!quarters" :day="selectedTimetable?.dayStartTime.slice(0,10) || quarterDay"
+      @date="chooseDate" @open="quarters=true" />
+    <template v-if="!quarters">
     <div class="flex flex-wrap items-center gap-2">
       <select aria-label="View day" v-model="selectedId">
         <option value="">Unassigned slots</option>
@@ -91,12 +98,14 @@
         >
       </div>
     </div>
+    </template>
   </section>
 </template>
 
 <script setup lang="ts">
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'
+import QuarterView from './QuarterView.vue'
 
 import { computed, ref } from 'vue'
 import { preferences, today } from '../../lib/workspace'
@@ -116,6 +125,12 @@ import TimetableGantt, { type GanttRow } from './TimetableGantt.vue'
 const timetables = ref<TimetableDay[]>([])
 const slots = ref<TimeSlot[]>([])
 const selectedId = ref('initial')
+const quarters = ref(false)
+const quarterDay = ref(today())
+function chooseDate(value: string) {
+  quarterDay.value = value
+  selectedId.value = timetables.value.find(t => t.dayStartTime.startsWith(value))?.id || ''
+}
 const loading = ref(true)
 const error = ref<string | null>(null)
 

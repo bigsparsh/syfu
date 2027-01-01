@@ -33,5 +33,6 @@ function save() {
     <span role="status">{{ message }}</span>
   </form>
   <VideoPicks settings />
+  <RouterLink v-if="desktop" class="planner panel mt-3 block max-w-xl underline" to="/dashboard/google">Google accounts &amp; permissions →</RouterLink>
   <DesktopSettings v-if="desktop" />
 </template>

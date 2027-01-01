@@ -71,6 +71,8 @@ from syfu.tools.timetable import (
     update_timetables,
 )
 from syfu.tools.web_research import deep_search, web_search
+from syfu.tools.quarters import get_quarters, assign_quarter
+from syfu.tools.google import search_google_workspace
 from syfu.utils.file_handling import create_tool_log
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
@@ -87,6 +89,9 @@ GEMINI_LITE_MODELS = [
 ]
 
 TOOLS = [
+    search_google_workspace,
+    get_quarters,
+    assign_quarter,
     # Tasks
     create_tasks,
     get_tasks,

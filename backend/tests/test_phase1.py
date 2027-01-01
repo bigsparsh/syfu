@@ -20,6 +20,8 @@ def setUpModule():
     temp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(temp.cleanup)
     root = Path(temp.name)
+    if "syfu.agents.agent" in sys.modules or "syfu.memory" in sys.modules:
+        raise RuntimeError("Load the test database before importing SYFU agent or memory modules")
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "background/src"))
     for name in ("user_cache_dir", "user_cache_path"):
         unittest.enterModuleContext(patch.object(platformdirs, name, return_value=root))
@@ -36,6 +38,34 @@ def setUpModule():
 
 
 class PhaseOne(unittest.TestCase):
+    def test_interest_beats_channel_even_on_refresh(self):
+        from syfu.api.routers.discovery import mark_interest, rank, search_batch
+        channels = ["A", "B", "C", "D"]
+        for offset in range(8):
+            batch = search_batch(["Art", "Jazz"], ["Study"], channels, offset)
+            self.assertEqual(batch[0], ["Art", "Jazz"][offset % 2])
+        self.assertEqual(search_batch([], [], channels, 1), ["B", "C", "D"])
+        latest = dict(id="1", title="Starting up", channel="A", reason="A", latest=True, creator="A")
+        topic = dict(id="2", title="Drawing", channel="Other", reason="Art")
+        for item in [latest, topic]:
+            mark_interest(item, ["Art"])
+        self.assertNotIn("interest", latest)
+        self.assertEqual(rank([latest, topic], channels, [], {"2"})[0], topic)
+        latest["title"] = "ART lessons"
+        mark_interest(latest, ["Art"])
+        self.assertEqual(rank([latest, topic], channels, [], set())[0], latest)
+
+    def test_upload_dates_and_order(self):
+        from syfu.uploads import publication
+        from syfu.api.routers.discovery import rank
+        self.assertEqual(publication("unknown"), {})
+        self.assertTrue(publication("2w ago")["approximate"])
+        self.assertTrue(publication("1 month ago")["approximate"])
+        older = dict(id="older", channel="A", reason="art", **publication("2018-01-01"))
+        recent = dict(older, id="recent", **publication("2 days ago"))
+        latest = dict(older, id="latest", latest=True)
+        self.assertEqual(rank([older, recent, latest], [], [], {"latest"}), [latest, recent, older])
+
     def test_video_fallback(self):
         from syfu.api.routers import discovery
         video = {
@@ -62,12 +92,15 @@ class PhaseOne(unittest.TestCase):
     def test_video_discovery(self):
         path = "/api/discovery"
         prefs = dict(enabled=True, interests=[" Art ", "art"], channels=["Studio"])
-        with patch("syfu.api.routers.discovery.DDGS") as provider:
+        with patch("syfu.api.routers.discovery.DDGS") as provider, patch(
+            "syfu.api.routers.discovery.uploads", return_value=[]
+        ) as uploads:
             self.assertFalse(client.get(path).json()["enabled"])
             self.assertEqual(client.post(path + "/refresh").status_code, 403)
             self.assertEqual(client.put(path, json=dict(prefs, interests=["a"*31])).status_code, 422)
             self.assertEqual(client.put(path, json=prefs).json()["interests"], ["Art"])
             provider.assert_not_called()
+            uploads.assert_not_called()
             videos = provider.return_value.videos
             videos.return_value = [
                 {"content": "https://youtube.com.invalid/watch?v=12345678901", "title": "Bad"},
@@ -326,6 +359,49 @@ class MemoryTests(unittest.TestCase):
 
 
 class AutomationTests(unittest.TestCase):
+    def test_quarter_planning_and_rollover(self):
+        from datetime import date, datetime
+        from sqlalchemy.orm import Session
+        from syfu import quarters as q
+        from unittest.mock import Mock
+        base = "/api/quarters"
+        day = "?day=2096-02-03"
+        task = self.create(dict(title="Quarter work", minutes=45))[0]
+        cfg = client.get(base+day).json()["settings"]
+        cfg["weekend"][0]["name"] = "Relax"
+        wrong = json.loads(json.dumps(cfg))
+        wrong["weekday"][1]["start"] = "10:00"
+        self.assertEqual(client.put(base+"/settings", json=wrong).status_code, 422)
+        self.assertTrue(client.put(base+"/settings", json=cfg).is_success)
+        self.assertTrue(client.put(base+"/goals"+day, json={"goals":["Learn","","",""]}).is_success)
+        with patch.object(agent, "_build_llm") as model:
+            model.return_value.invoke.return_value = Mock(content=json.dumps([task["id"]]))
+            preview = client.post(base+"/plan"+day+"&ai=true").json()
+        self.assertEqual(preview["moves"][0]["q"], 0)
+        self.assertFalse(client.get(base+day).json()["assigned"])
+        self.assertTrue(client.put(base+"/tasks"+day+"&planned=true",json=preview["moves"]).is_success)
+        state = client.get(base+day).json()
+        self.assertEqual(state["blocks"][0]["remaining"],135)
+        self.assertTrue(client.post(base+"/tick").json()["enabled"])
+        self.assertTrue(client.post("/api/automation/plan",json={
+            "day":"2096-02-03","start":"08:00","end":"20:00"
+        }).is_success)
+        self.assertEqual(client.post("/api/timetables",json={"timetables":[{
+            "dayStartTime":"2096-02-03T08:00","dayEndTime":"2096-02-03T20:00",
+            "slots":[{"title":"Conflict","timeFrom":"09:00","timeTo":"10:00","task_ids":[task["id"]]}]
+        }]}).status_code,422)
+        self.assertEqual(state["goals"][0],"Learn")
+        self.assertTrue(client.put(base+"/tasks"+day,json=[dict(id=task["id"],q=2,estimate=15)]).is_success)
+        self.assertEqual(client.get(base+day).json()["blocks"][2]["remaining"],165)
+        with Session(database.db) as s, s.begin():
+            q.advance(s, q.settings(s), datetime(2096,2,3,21))
+            s.flush()
+            item = s.get(q.Assignment, q.UUID(task["id"]))
+            self.assertEqual((item.day,item.q), (date(2096,2,4),0))
+            self.assertEqual(q.settings(s).blocks(date(2096,2,4))[0].name,"Relax")
+            s.delete(s.get(q.Config,1))
+            s.delete(s.get(q.Objectives,date(2096,2,3)))
+
     def test_video_time_preview_and_recheck(self):
         from datetime import datetime
         from sqlalchemy.orm import Session
@@ -558,6 +634,32 @@ class DistributionTests(unittest.TestCase):
 
 
 class ToolActivityTests(unittest.TestCase):
+    def test_google_ai_and_meeting_isolated(self):
+        from syfu import google_auth as auth, google_sync as sync, google_actions as actions
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp, patch.object(database,"DATA",Path(temp)), patch.object(auth,"active",True):
+            flags=dict(read=True,ai=True,memory=True)
+            with auth.store() as con:
+                con.execute("INSERT INTO accounts(id,email,permissions) VALUES(?,?,?)",
+                            ("test","a@example.com",json.dumps(dict(calendar=flags,gmail=flags,photos=flags))))
+                sync.put(con,"test","calendar",dict(id="busy",title="Busy",start="2096-01-10T09:00",
+                         end="2096-01-10T11:00",busy=True))
+                sync.put(con,"test","gmail",dict(id="m",title="Invoice",text="Due tomorrow"))
+                sync.put(con,"test","photos",dict(id="p",title="Schedule",text=""),b"photo","image/jpeg")
+            from datetime import date
+            suggestion=actions.meeting("test",date(2096,1,10))
+            self.assertGreaterEqual(suggestion["start"].hour,11)
+            from syfu import memory
+            with patch.object(agent,"_build_llm") as model, patch.object(memory,"create") as save:
+                model.return_value.invoke.return_value=Mock(content=json.dumps(
+                    dict(summary="Meeting",transcript="Notes",actions=[dict(title="Call")])))
+                self.assertEqual(actions.assist("test","gmail",actions.Action())["summary"],"Meeting")
+                result=actions.assist("test","photos",actions.Action(key="p"))
+                self.assertEqual(result["transcript"],"Notes")
+                save.assert_not_called()
+                actions.remember("test","photos",actions.Action(key="p",title="Example",text="Notes"))
+                save.assert_called_once()
+
     def test_live_graph_tool_events(self):
         from langchain_core.messages import AIMessage
         from unittest.mock import Mock

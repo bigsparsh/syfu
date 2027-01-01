@@ -18,11 +18,15 @@ from syfu.schemas.timetable import (
 from syfu.utils.file_handling import create_tool_log
 
 
-def _resolve_tasks(session: Session, task_ids: list[uuid.UUID]) -> list[Task]:
+def _resolve_tasks(session: Session, task_ids: list[uuid.UUID], day=None) -> list[Task]:
     """Load the tasks associated with a slot, raising when an ID is unknown."""
     if not task_ids:
         return []
     wanted = set(task_ids)
+    if day:
+        from syfu.quarters import Assignment
+        if session.scalar(select(Assignment).where(Assignment.day == day, Assignment.task_id.in_(wanted))):
+            raise ValueError("Unassign this task from its quarter before booking a fixed slot.")
     tasks = list(session.scalars(select(Task).where(Task.id.in_(wanted))).all())
     found = {task.id for task in tasks}
     missing = sorted(str(task_id) for task_id in wanted if task_id not in found)
@@ -120,7 +124,7 @@ def create_timetables(timetables: list[TimeTableItem], prompt_id: str) -> str:
                 slots = []
                 for s in d.slots:
                     slot = TimeSlot(**s.model_dump(exclude={"table_id", "task_ids"}))
-                    slot.tasks = _resolve_tasks(session, s.task_ids)
+                    slot.tasks = _resolve_tasks(session, s.task_ids, d.dayStartTime.date())
                     slots.append(slot)
                 rows.append(
                     TimeTable(
@@ -344,7 +348,8 @@ def create_time_slots(timeSlots: list[TimeSlotItem], prompt_id: str) -> str:
             slots = []
             for d in timeSlots:
                 slot = TimeSlot(**d.model_dump(exclude={"task_ids"}))
-                slot.tasks = _resolve_tasks(session, d.task_ids)
+                owner = session.get(TimeTable, d.table_id) if d.table_id else None
+                slot.tasks = _resolve_tasks(session, d.task_ids, owner.dayStartTime.date() if owner else None)
                 slots.append(slot)
         except ValueError as err:
             return f"Error: {err}"
@@ -424,9 +429,11 @@ def update_time_slots(timeSlots: list[UpdateTimeSlotSchema], prompt_id: str) -> 
                 if key == "id" or (value is None and key not in {"description", "table_id"}):
                     continue
                 setattr(slot, key, value)
-            if task_ids is not None:
+            if task_ids is not None or "table_id" in data:
                 try:
-                    slot.tasks = _resolve_tasks(session, task_ids)
+                    owner = session.get(TimeTable, slot.table_id) if slot.table_id else None
+                    slot.tasks = _resolve_tasks(session, task_ids if task_ids is not None else slot.task_ids,
+                                                owner.dayStartTime.date() if owner else None)
                 except ValueError as err:
                     return f"Error: {err}"
             updated_ids.append(str(slot.id))

@@ -432,6 +432,7 @@ const calls = computed(() =>
 const promptId = computed(() => activeThread.value?.promptId ?? null)
 const sortedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
 
+import { chatContext } from '../../lib/google'
 const draft = ref('')
 const sending = ref(false)
 const status = ref('')
@@ -782,6 +783,10 @@ onDeactivated(() => {
 document.addEventListener('visibilitychange', acknowledge)
 onBeforeUnmount(() => document.removeEventListener('visibilitychange', acknowledge))
 onActivated(() => {
+  if (chatContext.value) {
+    draft.value = [draft.value, chatContext.value].filter(Boolean).join('\n\n')
+    chatContext.value = ''
+  }
   visible = true
   acknowledge()
   nextTick(() => {

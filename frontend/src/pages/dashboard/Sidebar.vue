@@ -89,6 +89,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import Icon from '../../components/Icon.vue'
+import { desktop } from '../../lib/desktop'
 
 const EXPANDED_W = 248
 const COLLAPSED_W = 72
@@ -107,6 +108,7 @@ const items: NavItem[] = [
   { id: 'timetable', label: 'Timetable', icon: 'timetable' },
   { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
   { id: 'chat', label: 'Chat', icon: 'chat' },
+  ...(desktop ? [{ id: 'google', label: 'Google', icon: 'inbox' }] : []),
   { id: 'memory', label: 'Memory', icon: 'inbox' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
   { id: 'analytics', label: 'Analytics', icon: 'analytics' },
