@@ -34,7 +34,13 @@ def setUpModule():
     from background.tools import brain
     from syfu.agents import agent
     from syfu.main import app
-    client = unittest.enterModuleContext(TestClient(app))
+    # Fixtures switch workspace roots. Do not let the lifespan workers open a
+    # temporary database during cleanup. Tests drive the real scheduler explicitly.
+    from syfu import maintenance
+    async def idle(lane):
+        await asyncio.Event().wait()
+    with patch.object(maintenance,"schedule",idle):
+        client = unittest.enterModuleContext(TestClient(app))
 
 
 class PhaseOne(unittest.TestCase):
@@ -612,6 +618,47 @@ class ProcessingRecovery(unittest.TestCase):
         self.assertEqual(len(more),3)
         self.assertEqual(state["last_offset"],3)
         self.assertFalse(log.get_log_data(state)[0])
+
+    def test_local_thoughts(self):
+        from syfu import memory,thoughts,maintenance
+        tick = self.scheduler()
+        chat = dict(tool_name="conversation",prompt_id=str(uuid4()),timestamp="2027-01-01T11:00:00",
+                    input="We decided to launch Friday.",result="All right.")
+        def line(**fields):
+            return json.dumps(dict(chat,log_id=str(uuid4()),**fields))+"\n"
+        self.path.write_text(line()+line(input="Password: SECRET")+line())
+        index = self.root/"brain/index.md"
+        index.write_text("# Existing")
+        point = dict(turn=1,kind="Decisions",topic="Launch",text="Launch on Friday.")
+        with patch.object(thoughts,"infer",return_value=[point,point,dict(point,text="[[bad]]")]) as local, (
+            patch("background.graph.summarize")
+        ) as cloud:
+            self.assertEqual(tick("thoughts"),"disabled")
+            maintenance.configure("thoughts","resume")
+            self.assertEqual(tick("thoughts"),"synced")
+            self.assertNotIn("SECRET",str(local.call_args))
+            doc = self.root/"brain/Thoughts/Decisions.md"
+            self.assertEqual(doc.read_text(encoding="utf-8").count("Launch on Friday."),1)
+            self.assertNotIn("bad",doc.read_text(encoding="utf-8"))
+            self.assertTrue(index.read_text().startswith("# Existing"))
+            self.assertIn("[[Thoughts/Decisions",index.read_text())
+            self.assertNotIn("Launch on Friday",memory.recall("Launch"))
+            memory.initialize()
+            maintenance.configure("thoughts","run")
+            self.assertEqual(tick("thoughts"),"synced")
+            local.assert_called_once()
+            with self.path.open("a") as stream:
+                stream.write(line(input="We decided Monday instead."))
+            maintenance.configure("thoughts","run")
+            local.side_effect=OSError("offline")
+            self.assertEqual(tick("thoughts"),"failed")
+            local.side_effect=None
+            local.return_value=[dict(point,text="Launch on Monday.",conflict=True)]
+            maintenance.configure("thoughts","retry")
+            self.assertEqual(tick("thoughts"),"synced")
+            self.assertIn("Possible conflict",doc.read_text(encoding="utf-8"))
+            self.assertIn("Friday",doc.read_text(encoding="utf-8"))
+            cloud.assert_not_called()
 
     def test_bad_lines_repair_duplicates_and_tail(self):
         from syfu import memory

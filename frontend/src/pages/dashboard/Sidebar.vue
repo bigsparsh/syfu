@@ -94,26 +94,26 @@ interface NavItem {
 }
 
 const groups: { title: string; items: NavItem[] }[] = [
-  { title: 'Overview', items: [
+  { title: 'Workspace', items: [
     { id: 'home', label: 'Home', icon: 'home' },
-    { id: 'youtube', label: 'YouTube', icon: 'play' },
-    { id: 'analytics', label: 'Analytics', icon: 'analytics' },
+    { id: 'chat', label: 'Chat', icon: 'chat' },
+    ...(desktop ? [{ id: 'google', label: 'Google', icon: 'inbox' }] : []),
+    { id: 'settings', label: 'Settings', icon: 'settings' },
   ] },
   { title: 'Planning', items: [
-    { id: 'tasks', label: 'Tasks', icon: 'tasks' },
-    { id: 'projects', label: 'Projects', icon: 'projects' },
     { id: 'agendas', label: 'Agendas', icon: 'target' },
+    { id: 'projects', label: 'Projects', icon: 'projects' },
+    { id: 'tasks', label: 'Tasks', icon: 'tasks' },
+    { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
+  ] },
+  { title: 'Schedule', items: [
     { id: 'timetable', label: 'Timetable', icon: 'timetable' },
     { id: 'jobs', label: 'Jobs', icon: 'bell' },
   ] },
-  { title: 'Assistant', items: [
-    { id: 'chat', label: 'Chat', icon: 'chat' },
-    { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
+  { title: 'Knowledge & insights', items: [
     { id: 'memory', label: 'Memory', icon: 'sparkles' },
-  ] },
-  { title: 'Workspace', items: [
-    ...(desktop ? [{ id: 'google', label: 'Google', icon: 'inbox' }] : []),
-    { id: 'settings', label: 'Settings', icon: 'settings' },
+    { id: 'youtube', label: 'YouTube', icon: 'play' },
+    { id: 'analytics', label: 'Analytics', icon: 'analytics' },
   ] },
 ]
 

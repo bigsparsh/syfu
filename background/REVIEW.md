@@ -47,6 +47,14 @@ Run the backend Python interpreter on [tests/benchmark_recall.py](../backend/tes
 
 These are local, warm lookup timings from one comparison. They exclude initial indexing, model generation and large Markdown directory traversal. The small synthetic set does not measure general answer accuracy or synonym matching. With no remaining misses in this fixture, embeddings were deferred. Collect examples of real paraphrase misses before evaluating a semantic retriever.
 
+## Local chat insights and the shared vault
+
+The desktop **Open in Obsidian** button opens a Markdown note using the registered Obsidian URI handler. Open only the workspace's brain folder as a vault. Keep its parent directory, databases and activity logs outside the vault. The built-in reader remains available. Both apps use the same Markdown files. Refresh Memory to see external edits. A backup includes Markdown but does not include the Obsidian configuration.
+
+The separate **Jobs → Local chat insights** schedule uses Ollama on 127.0.0.1:11434 with qwen3:4b installed locally. Install Ollama, run `ollama pull qwen3:4b`, then resume the schedule. It starts from the available conversation log, including older entries, and saves Markdown automatically. It does not read abandoned drafts, import chat UI transcripts or send conversations to a cloud fallback. Stopping the service suspends processing. After repeated failures, start Ollama and select Retry. This feature is independent of Gemini activity previews.
+
+Points link from index.md to Thoughts/Decisions, Preferences, Ideas and Next actions, with per-thread source references under Thoughts/Chats. A blank index starts with all four categories when the first points are saved. Duplicate wording is suppressed and the model may flag contradictory statements for review. The local model can make mistakes. It receives bounded excerpts and omits turns matching common sensitive patterns. This heuristic does not guarantee removal of every sensitive detail. The generated Thoughts files default to excluded from cloud chat recall. Existing excerpts, logs, history and backups are retained. Use Memory to review or edit generated notes. No tasks or external actions are executed by the extractor.
+
 ## Original assessment before Phase 1
 
 ### How the two paths worked

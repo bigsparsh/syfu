@@ -78,6 +78,9 @@ def smoke(app, temp):
             assert page.request.get(origin+"/api/health").ok
             assert page.request.get(origin+"/api/provider").ok
             assert page.request.post(origin+"/api/desktop/quit",headers={"Origin":"https://invalid.test"}).status == 403
+            obsidian = origin + "/api/desktop/obsidian"
+            assert page.request.post(obsidian).json() == {"opened":"brain/index.md"}
+            assert page.request.post(obsidian,params={"note_id":"../logs"}).status == 404
             folders = origin + "/api/desktop/memory-folder"
             assert page.request.post(folders, headers={"Origin":"https://invalid.test"}).status == 403
             assert page.request.post(folders, params={"note_id":"../logs"}).status == 404

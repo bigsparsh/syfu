@@ -14,9 +14,9 @@ from background.utils import log
 from syfu import memory
 
 router = APIRouter(prefix="/maintenance")
-Lane = Literal["local", "ai"]
+Lane = Literal["local", "ai", "thoughts"]
 Action = Literal["pause", "resume", "run", "retry"]
-INTERVAL = {"local": 60, "ai": 900}
+INTERVAL = {"local": 60, "ai": 900, "thoughts": 60}
 BACKOFF = (30, 60, 120)
 POLL = 2
 
@@ -33,6 +33,8 @@ def initialize():
             expires REAL DEFAULT 0)""")
         if "expires" not in {r["name"] for r in con.execute("PRAGMA table_info(schedules)")}:
             con.execute("ALTER TABLE schedules ADD COLUMN expires REAL DEFAULT 0")
+        con.execute("CREATE TABLE IF NOT EXISTS thought_progress(id INTEGER PRIMARY KEY,cursor TEXT)")
+        con.execute("""INSERT OR IGNORE INTO thought_progress VALUES(1,'{"last_file":"","last_offset":0}')""")
         for lane in INTERVAL:
             con.execute("INSERT OR IGNORE INTO schedules(lane) VALUES(?)", (lane,))
         # The desktop lifespan starts once per workspace. A killed run keeps its due time.
@@ -47,6 +49,8 @@ def settings(con, lane):
             from datetime import datetime
             row["success"] = datetime.fromisoformat(last).timestamp()
         row.update(allowed=True, enabled=bool(enabled))
+    elif lane == "thoughts":
+        row.update(allowed=True,enabled=row["generation"]=="local")
     else:
         consent = con.execute("SELECT generation FROM consent WHERE id=1").fetchone()
         row.update(allowed=bool(consent), enabled=bool(consent and row["generation"] == consent[0]))
@@ -65,6 +69,9 @@ def configure(lane, action):
         if action in ("resume","pause"):
             if lane == "local":
                 con.execute("UPDATE library.progress SET enabled=?", (action == "resume",))
+            elif lane == "thoughts":
+                con.execute("UPDATE schedules SET generation=? WHERE lane='thoughts'",
+                            ("local" if action == "resume" else None,))
             else:
                 con.execute("""UPDATE schedules SET generation=CASE WHEN ? THEN
                     (SELECT generation FROM consent WHERE id=1) ELSE NULL END WHERE lane='ai'""",
@@ -96,6 +103,9 @@ def tick(lane, manual=False):
         if lane == "local":
             memory.process()
             result = "synced"
+        elif lane == "thoughts":
+            from syfu import thoughts
+            result = thoughts.process(lambda: active(lane,owner))
         else:
             result = asyncio.run(background.process_batch(
                 permitted=None if manual else lambda: active(lane,owner)))
@@ -154,8 +164,12 @@ def status():
     with state() as con:
         for lane,interval in INTERVAL.items():
             row = settings(con,lane)
-            raw = (con.execute("SELECT cursor FROM library.progress").fetchone()[0] if lane == "local"
-                   else log.SYNC_FILE_PATH.read_text(encoding="utf-8").strip())
+            if lane == "local":
+                raw = con.execute("SELECT cursor FROM library.progress").fetchone()[0]
+            elif lane == "thoughts":
+                raw = con.execute("SELECT cursor FROM thought_progress").fetchone()[0]
+            else:
+                raw = log.SYNC_FILE_PATH.read_text(encoding="utf-8").strip()
             try:
                 cursor = json.loads(raw or "{}")
                 pending = unread(cursor,files)

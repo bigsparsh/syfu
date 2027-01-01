@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { handle } from '../../lib/pointsApi'
 
 type Job = {
-  lane: 'local' | 'ai'
+  lane: 'local' | 'ai' | 'thoughts'
   enabled: boolean
   allowed: boolean
   running: boolean
@@ -15,6 +15,7 @@ type Job = {
   failed: number
   drafts: number
 }
+const names = { local: 'Local summaries', ai: 'AI previews', thoughts: 'Local chat insights' }
 const jobs = ref<Job[]>([])
 const error = ref('')
 const saving = ref('')
@@ -56,6 +57,8 @@ async function load(path = '') {
 function act(job: Job, action: string) {
   if (action === 'resume' && job.lane === 'ai' &&
     !confirm('Start now and send activity counts to Gemini every 15 minutes when eligible records exist? Drafts still need approval.')) return
+  if (action === 'resume' && job.lane === 'thoughts' &&
+    !confirm('Process existing and future chats with local Qwen3 4B and automatically save linked Markdown notes in the shared vault?')) return
   void load('/' + job.lane + '/' + action)
 }
 onMounted(() => {
@@ -73,14 +76,15 @@ onUnmounted(() => window.clearInterval(timer))
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="grid gap-3 md:grid-cols-2">
       <article v-for="job in jobs" :key="job.lane" class="panel grid gap-3 content-start min-w-0"
-        :aria-label="job.lane === 'ai' ? 'AI previews' : 'Local summaries'">
+        :aria-label="names[job.lane]">
         <header class="flex gap-2 flex-wrap items-center justify-between">
-          <h3 class="font-semibold">{{ job.lane === 'ai' ? 'AI previews' : 'Local summaries' }}</h3>
+          <h3 class="font-semibold">{{ names[job.lane] }}</h3>
           <span class="text-sm text-accent" role="status">{{ status(job) }}</span>
         </header>
         <p class="text-sm">{{ job.lane === 'ai'
           ? 'Gemini receives action counts only. Each draft needs approval.'
-          : 'Process existing and new chat and productivity logs on this device.' }}
+          : job.lane === 'thoughts' ? 'Ollama · Qwen3 4B. Automatically save decisions, preferences, ideas and next actions from chats to the vault.'
+          : 'Summarize productivity activity and any chats not handled by local insights.' }}
           {{ job.interval === 60 ? 'Every minute.' : 'Every ' + job.interval / 60 + ' minutes.' }}</p>
         <dl class="grid grid-cols-2 gap-3 text-sm tabular-nums">
           <div><dt>Pending records</dt><dd>{{ job.pending ?? 'Unavailable' }}</dd></div>
@@ -89,7 +93,7 @@ onUnmounted(() => window.clearInterval(timer))
           <div><dt>Next run</dt><dd>{{ job.running ? 'After this run' : job.next === 0 ? 'Now' : stamp(job.next) }}</dd></div>
         </dl>
         <p v-if="job.attempts" class="text-sm">Failed attempts · {{ job.attempts }}.
-          {{ job.lane === 'ai' ? 'Check Gemini settings and workspace access.' : 'Check workspace access.' }}
+          {{ job.lane === 'ai' ? 'Check Gemini settings and workspace access.' : job.lane === 'thoughts' ? 'Check Ollama and run ollama pull qwen3:4b.' : 'Check workspace access.' }}
           {{ job.enabled && job.next === null ? 'Automatic retries stopped.' : '' }}</p>
         <p v-if="job.failed && !job.attempts" class="text-sm">Check Memory for records needing repair before retrying.</p>
         <div class="flex flex-wrap items-center gap-2">
@@ -99,7 +103,7 @@ onUnmounted(() => window.clearInterval(timer))
             <button class="act" :disabled="!!saving || job.running || job.next === 0" @click="act(job, 'run')">Run now</button>
             <button v-if="job.attempts || job.failed" class="act" :disabled="!!saving || job.running" @click="act(job, 'retry')">Retry</button>
           </template>
-          <RouterLink class="underline text-sm" to="/dashboard/memory">{{ !job.allowed ? 'Enable in Memory'
+          <RouterLink class="underline text-sm" :to="job.lane === 'ai' || job.failed ? '/dashboard/memory?tab=processing' : '/dashboard/memory'">{{ !job.allowed ? 'Enable in Memory'
             : job.drafts ? 'Review drafts (' + job.drafts + ')' : 'Open Memory' }}</RouterLink>
         </div>
       </article>

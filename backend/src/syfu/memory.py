@@ -61,6 +61,8 @@ def markdown():
             continue
         for path in directory.rglob("*.md"):
             if path.resolve() == ROOT.resolve() / path.relative_to(ROOT) and path.is_file():
+                if ".obsidian" in path.parts or ".trash" in path.parts:
+                    continue
                 name = path.relative_to(ROOT).as_posix()
                 try:
                     guard.checked(ROOT, name)
@@ -100,7 +102,8 @@ def documents():
         except (OSError, UnicodeError):
             logging.warning("Unreadable memory document %s", key)
     for row in rows:
-        row["mode"] = modes.get(row["id"],"normal")
+        private = row["id"].startswith("md-") and row["title"].startswith("brain/Thoughts/")
+        row["mode"] = modes.get(row["id"],"excluded" if private else "normal")
         row["version"] = guard.version([row["title"], row["body"]])
     return rows
 
@@ -163,10 +166,14 @@ def process():
         if not enabled:
             return
         state = json.loads(cursor) or {"last_file": "", "last_offset": 0}
+        distill = con.execute("SELECT generation FROM schedules WHERE lane='thoughts'").fetchone()[0]
         for index in range(20):
             records, position = get_log_data(state)
             pending = ledger.batch(con, "local", records, repair=index == 0 or not records)
             for key, record in pending.items():
+                if distill and record["tool_name"] == "conversation":
+                    ledger.finish(con,"local",key,"delegated")
+                    continue
                 summary = summarize(record)
                 if summary:
                     title, body = summary
@@ -261,8 +268,10 @@ def safety():
     with closing(sqlite3.connect(STORE)) as con:
         con.row_factory = sqlite3.Row
         rows = con.execute("SELECT id,created,label,kind FROM memory_revisions ORDER BY rowid DESC")
-        return dict(invalid=invalid, enabled=bool(review.consent(ROOT)), drafts=review.inbox(ROOT),
-                    revisions=[dict(row) for row in rows])
+        revisions = [dict(row) for row in rows]
+    # Release the library reader before opening the shared scheduling database.
+    return dict(invalid=invalid, enabled=bool(review.consent(ROOT)), drafts=review.inbox(ROOT),
+                revisions=revisions)
 
 
 @router.post("/safety/consent")

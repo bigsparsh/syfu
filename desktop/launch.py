@@ -85,6 +85,31 @@ def serve(sock, args, root):
         return {"workspace": str(root), "restore": json.loads(pending.read_text("utf-8"))
                 if pending.exists() else None}
 
+    @app.post("/api/desktop/obsidian")
+    def open_obsidian(note_id: str = ""):
+        from urllib.parse import quote
+        from syfu import memory
+        from background.protection import checked
+        name = "brain/index.md"
+        if note_id:
+            name = next((path for key,path,_ in memory.markdown()
+                         if key == note_id and path.startswith("brain/")), None)
+            if not name:
+                raise HTTPException(404,"Select a Markdown note inside the shared vault.")
+        path = checked(root,name)
+        if not path.is_file():
+            raise HTTPException(404,"Vault note unavailable.")
+        uri = "obsidian://open?path="+quote(str(path),safe="")
+        if not args.headless:
+            try:
+                if sys.platform == "win32":
+                    os.startfile(uri)
+                else:
+                    subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open",uri])
+            except OSError:
+                raise HTTPException(503,"Install Obsidian and open the brain folder as a vault.") from None
+        return {"opened":name}
+
     @app.post("/api/desktop/memory-folder")
     def open_memory_folder(note_id: str = ""):
         from syfu.memory import storage_folder

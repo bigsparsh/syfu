@@ -413,7 +413,30 @@ def workflows(page, base):
     page.set_viewport_size({"width":1280, "height":800})
     page.go_forward()
     expect(page.get_by_text("From chat", exact=True)).to_be_visible()
+    from syfu import memory
+    vault = memory.ROOT/"brain"
+    (vault/"Notes").mkdir(exist_ok=True)
+    (vault/"Notes"/"Test note.md").write_text("## Details\n\n**Local content** and [[index|Return]]")
+    (vault/"index.md").write_text("# Directory\n\n[[Notes/Test note#Details|Open test]] and [Read](Notes/Test%20note.md)\n\n[[Missing]]\n\n![remote](https://example.invalid/test.png)")
     click("Memory")
+    expect(page.get_by_role("heading",name="Directory")).to_be_visible()
+    expect(page.locator(".reader img")).to_have_count(0)
+    click("Source")
+    expect(page.locator(".reader pre")).to_contain_text("[[Notes/Test note")
+    click("Preview")
+    page.get_by_role("link",name="Missing",exact=True).click()
+    expect(page.get_by_text("Missing or ambiguous link",exact=False)).to_be_visible()
+    page.get_by_role("link",name="Open test").click()
+    expect(page.locator(".reader strong")).to_have_text("Local content")
+    expect(page.get_by_text("Backlinks (1)",exact=True)).to_be_visible()
+    click("Back")
+    page.get_by_role("link",name="Read",exact=True).click()
+    click("Graph")
+    click("Open brain/index.md")
+    click("Preview")
+    expect(page.get_by_role("heading",name="Directory")).to_be_visible()
+    page.get_by_label("Memory category").select_option("Notes")
+    click("Memory index")
     click("New memory")
     fill("Title", "Neptune")
     fill("Content", "Release on Friday")
@@ -431,14 +454,18 @@ def workflows(page, base):
     expect(page.get_by_text("Release on Tuesday", exact=True)).to_be_visible()
     delete("memory")
     expect(page.get_by_text("No matching memories.")).to_be_visible()
-    page.locator("summary").filter(has_text="Revision history").click()
+    click("History")
     page.get_by_role("button", name="Review · Neptune").first.click()
     page.once("dialog", lambda dialog: dialog.accept())
     click("Restore version")
+    expect(page.get_by_text("Version restored.",exact=True)).to_be_visible()
+    click("Library")
     expect(page.get_by_text("Release on Tuesday", exact=True)).to_be_visible()
+    click("History")
     page.once("dialog", lambda dialog: dialog.accept())
     click("Clear history")
     expect(page.get_by_text("Revision history (0)")).to_be_visible()
+    click("Processing")
     for button in ("Enable AI previews", "Disable AI previews"):
         page.once("dialog", lambda dialog: dialog.accept())
         click(button)
@@ -670,6 +697,7 @@ def check_widths(page, base):
 
 def main():
     with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
+        os.environ["SYFU_HOME"] = temp
         platformdirs.user_cache_path = lambda app: Path(temp)
         platformdirs.user_cache_dir = lambda app: temp
         db.db = create_engine(f"sqlite:///{temp}/test.db")

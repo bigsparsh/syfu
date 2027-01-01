@@ -1,12 +1,22 @@
 <template>
-  <div class="md" v-html="html"></div>
+  <div class="md" @click="follow" v-html="html"></div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import MarkdownIt from 'markdown-it'
 
-const props = defineProps<{ content: string }>()
+import { wiki } from '../lib/vault'
+const props = defineProps<{ content: string; vault?: boolean }>()
+const emit = defineEmits<{ follow: [path: string] }>()
+function follow(event: MouseEvent) {
+  if (!props.vault) return
+  const link = (event.target as Element)?.closest('a[data-note]')
+  if (link) {
+    event.preventDefault()
+    emit('follow', link.getAttribute('data-note')!)
+  }
+}
 
 const md = new MarkdownIt({
   html: false, // never render raw HTML coming from the model
@@ -14,12 +24,22 @@ const md = new MarkdownIt({
   breaks: true,
 })
 
-// Open links safely in a new tab.
+if (props.vault) {
+  md.use(wiki)
+  // Keep a local reading session private. No automatic remote image requests.
+  md.renderer.rules.image = (tokens, i) => md.utils.escapeHtml(tokens[i].content || 'Image')
+}
 const defaultLinkOpen =
   md.renderer.rules.link_open ??
   ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
 
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const href = String(tokens[idx].attrGet('href') ?? '')
+  if (props.vault && (tokens[idx].markup === 'wiki' || !/^https?:\/\//i.test(href))) {
+    tokens[idx].attrSet('data-note', href)
+    tokens[idx].attrSet('href', '#')
+    return defaultLinkOpen(tokens, idx, options, env, self)
+  }
   tokens[idx].attrSet('target', '_blank')
   tokens[idx].attrSet('rel', 'noopener noreferrer')
   return defaultLinkOpen(tokens, idx, options, env, self)

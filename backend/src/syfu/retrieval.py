@@ -62,6 +62,8 @@ def refresh_files(con, files):
         except (OSError,UnicodeError):
             continue
         known.pop(key,None)
+        if name.startswith("brain/Thoughts/"):
+            con.execute("INSERT OR IGNORE INTO recall_preferences VALUES(?,'excluded')", (key,))
         con.execute("DELETE FROM recall_items WHERE id=?", (key,))
         updated = datetime.fromtimestamp(stat.st_mtime).isoformat()
         row = con.execute("INSERT INTO recall_items(id,updated,stamp) VALUES(?,?,?)", (key,updated,stamp))

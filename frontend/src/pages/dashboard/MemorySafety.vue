@@ -8,7 +8,7 @@ type Safety = {
   drafts: { id: string; summary: string; path: string; counts: Record<string, number> }[]
   revisions: { id: string; created: string; label: string }[]
 }
-const props = defineProps<{ notes: unknown[] }>()
+const props = defineProps<{ notes: unknown[]; history: boolean }>()
 const emit = defineEmits(['changed'])
 const state = ref<Safety>()
 const busy = ref(false)
@@ -51,7 +51,10 @@ async function run(path: string, question = '', method = 'POST') {
       message.value = messages[result.status] ?? ''
     }
     await refresh()
-    if (path.includes('approve=true') || path.startsWith('/history/')) emit('changed')
+    if (path.includes('approve=true') || path.startsWith('/history/')) {
+      emit('changed')
+      message.value = path.startsWith('/history/') ? 'Version restored.' : 'Note saved.'
+    }
   } catch (err) {
     message.value = String(err)
     await refresh()
@@ -71,6 +74,7 @@ function toggle() {
   <div class="panel grid gap-3 min-w-0">
     <p role="status" v-if="message">{{ message }}</p>
     <template v-if="state">
+      <template v-if="!history">
       <details v-if="state.invalid.length">
         <summary class="cursor-pointer">Activity records needing repair ({{ state.invalid.length }})</summary>
         <p>Correct the indicated JSON lines in the workspace logs folder without inserting or removing lines.
@@ -94,7 +98,8 @@ function toggle() {
           <button class="act" :disabled="busy" @click="run('/drafts/' + draft.id + '?approve=false')">Discard</button>
         </div>
       </article>
-      <details @toggle="preview = undefined">
+      </template>
+      <details v-else open @toggle="preview = undefined">
         <summary class="cursor-pointer">Revision history ({{ state.revisions.length }})</summary>
         <p class="my-3">Edited and deleted notes stay here until cleared. These copies are excluded from recall. Existing backups are unaffected.</p>
         <button v-if="state.revisions.length" class="act" :disabled="busy"
