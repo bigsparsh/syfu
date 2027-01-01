@@ -38,6 +38,21 @@ def setUpModule():
 
 
 class PhaseOne(unittest.TestCase):
+    def test_week_review_privacy(self):
+        with patch("syfu.provider.read_key", return_value="mock"), patch("google.genai.Client") as ai, patch(
+            "syfu.automation.week", return_value=dict(days=[dict(minutes=42, completed=1)],
+                finished=["private"], due=[dict(title="private", completed=False)], projects={"private":1})
+        ):
+            generate = ai.return_value.__enter__.return_value.models.generate_content
+            generate.return_value.text = "Plan a break."
+            url = "/api/automation/week/review?day=2026-12-21"
+            self.assertEqual(client.post(url).json(), {"review": "Plan a break."})
+            prompt = generate.call_args.kwargs["contents"]
+            self.assertNotIn("private", prompt)
+            self.assertIn("42", prompt)
+            generate.return_value.text = ""
+            self.assertEqual(client.post(url).status_code, 502)
+
     def test_interest_beats_channel_even_on_refresh(self):
         from syfu.api.routers.discovery import mark_interest, rank, search_batch
         channels = ["A", "B", "C", "D"]

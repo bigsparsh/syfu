@@ -42,7 +42,7 @@
       <TimetableGantt :rows="rows" :show-now="showNow" class="h-full" />
     </div>
     <div class="panel overflow-auto shrink-0 lg:shrink">
-      <div v-for="slot in [undefined, ...visible]" :key="slot?.id || 'new'" class="line">
+      <div v-for="slot in [undefined, ...visible]" :class="{ 'found-item': slot?.id && slot?.id === $route.query.id }" :key="slot?.id || 'new'" class="line">
         <div class="grow min-w-0 break-words">
           <h2>
             {{
@@ -103,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'
 import QuarterView from './QuarterView.vue'
@@ -124,7 +125,7 @@ import TimetableGantt, { type GanttRow } from './TimetableGantt.vue'
 
 const timetables = ref<TimetableDay[]>([])
 const slots = ref<TimeSlot[]>([])
-const selectedId = ref('initial')
+const selectedId = ref(String(useRoute().query.table ?? 'initial'))
 const quarters = ref(false)
 const quarterDay = ref(today())
 function chooseDate(value: string) {
@@ -283,5 +284,10 @@ async function load() {
   }
 }
 
-useWorkspace(load)
+import { nextTick as afterRender } from 'vue'
+useWorkspace(async () => {
+  await load()
+  await afterRender()
+  document.querySelector('.found-item, [data-found]')?.scrollIntoView({ block: 'center' })
+})
 </script>

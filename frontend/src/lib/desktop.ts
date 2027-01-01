@@ -1,7 +1,7 @@
 import { handle } from './pointsApi'
 export const desktop = document.documentElement.hasAttribute('data-desktop')
 export const allowed = (k: string) =>
-  ['syfu.preferences', 'syfu.chat.threads.v1', 'syfu.chat.active.v1', 'syfu.welcome'].includes(k) ||
+  ['syfu.appearance', 'syfu.widgets', 'syfu.preferences', 'syfu.chat.threads.v1', 'syfu.chat.active.v1', 'syfu.welcome'].includes(k) ||
   k.startsWith('syfu.reminder.')
 export async function boot() {
   const state = await handle<{ restore: Record<string, string> | null; workspace: string }>(

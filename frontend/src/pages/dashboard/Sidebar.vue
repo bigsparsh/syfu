@@ -1,19 +1,20 @@
 <template>
   <aside
     v-motion
-    class="h-full flex flex-col bg-black border-r border-white/10 overflow-hidden fixed top-0 bottom-0 left-0 z-40 w-full lg:static lg:h-full"
+    class="h-full flex flex-col bg-neutral-950 border-r border-white/10 overflow-hidden fixed top-0 bottom-0 left-0 z-40 w-full lg:static lg:h-full"
+    :inert="isMobile && !mobileOpen"
     :initial="{ width: EXPANDED_W + 'px', x: '-100%' }"
     :animate="sidebarAnimate"
     :transition="{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }"
   >
     <!-- Brand -->
     <div class="flex items-center h-12 px-3 gap-3 border-b border-white/10 shrink-0">
-      <span class="w-8 h-8 shrink-0 flex items-center justify-center border border-white/30 text-white">
-        <Icon name="home" :size="16" />
+      <span class="w-8 h-8 shrink-0 flex items-center justify-center bg-accent text-black rounded-lg">
+        <Icon name="sparkles" :size="16" />
       </span>
       <span
         v-motion
-        class="font-black text-lg tracking-[0.3em] text-white sora whitespace-nowrap"
+        class="font-extrabold text-lg tracking-[0.3em] text-white sora whitespace-nowrap"
         :animate="{ opacity: collapsed && !isMobile ? 0 : 1 }"
       >
         SYFU
@@ -28,46 +29,36 @@
     </div>
 
     <!-- Nav -->
-    <nav class="flex-1 overflow-y-auto px-2 py-3 flex flex-col gap-px bg-white/10">
-      <button
-        v-for="item in items"
-        :key="item.id"
-        :aria-label="item.label"
-        class="h-11 flex items-center px-3 gap-3 w-full select-none cursor-pointer"
-        :class="
-          item.id === active ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
-        "
-        @click.prevent="onSelect(item.id)"
-      >
-        <span
-          class="relative w-5 h-5 shrink-0 flex items-center justify-center"
-          :class="item.id === active ? 'text-black' : 'text-white'"
-        >
-          <Icon :name="item.icon" :size="18" />
-          <span
-            v-if="item.id === 'chat' && unread"
-            role="status"
-            aria-label="Unread chat reply"
-            title="Unread chat reply"
-            class="absolute -right-1 -top-1 size-2.5 bg-blue-500 ring-2 ring-neutral-900"
-            style="border-radius: 50%"
-          ></span>
-        </span>
-        <span
-          v-motion
-          class="flex-1 min-w-0 text-left text-[13px] font-medium truncate whitespace-nowrap"
-          :animate="{ opacity: collapsed && !isMobile ? 0 : 1, x: collapsed ? -6 : 0 }"
-          :transition="{ duration: 0.18 }"
-        >
-          {{ item.label }}
-        </span>
-      </button>
+    <nav aria-label="Main" class="flex-1 overflow-y-auto px-2 py-3">
+      <section v-for="group in groups" :key="group.title" :aria-label="group.title"
+        class="mb-3 last:mb-0">
+        <h2 v-if="!collapsed || isMobile" class="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-400">
+          {{ group.title }}
+        </h2>
+        <hr v-else class="mx-3 mb-2 border-white/10" />
+        <button v-for="item in group.items" :key="item.id"
+          :aria-label="item.label" :title="item.label"
+          :aria-current="active === item.id ? 'page' : undefined"
+          class="flex items-center w-full h-10 px-3 gap-3 cursor-pointer whitespace-nowrap"
+          style="border-radius: 8px"
+          :class="active === item.id ? 'bg-accent/15 text-accent' : 'text-zinc-300 hover:bg-white/5 hover:text-white'"
+          @click="onSelect(item.id)">
+          <span class="relative w-5 shrink-0 flex justify-center">
+            <Icon :name="item.icon" :size="18" />
+            <span v-if="item.id === 'chat' && unread" role="status" aria-label="Unread chat reply"
+              title="Unread chat reply" class="absolute -right-1 -top-1 size-2.5 bg-blue-500 ring-2 ring-neutral-900"
+              style="border-radius: 50%"></span>
+          </span>
+          <span v-if="!collapsed || isMobile" class="text-[13px] font-medium">{{ item.label }}</span>
+        </button>
+      </section>
     </nav>
 
     <!-- Collapse toggle (desktop only; mobile uses the close drawer) -->
     <div class="hidden lg:flex items-center px-3 h-11 shrink-0">
       <button
         class="h-8 w-full flex items-center px-3 gap-3 border border-white/15 text-white hover:bg-neutral-800"
+        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
         @click.prevent="$emit('toggle')"
       >
         <span class="relative w-5 h-5 shrink-0 flex items-center justify-center">
@@ -100,18 +91,26 @@ interface NavItem {
   icon: string
 }
 
-const items: NavItem[] = [
-  { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'tasks', label: 'Tasks', icon: 'tasks' },
-  { id: 'agendas', label: 'Agendas', icon: 'target' },
-  { id: 'projects', label: 'Projects', icon: 'projects' },
-  { id: 'timetable', label: 'Timetable', icon: 'timetable' },
-  { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
-  { id: 'chat', label: 'Chat', icon: 'chat' },
-  ...(desktop ? [{ id: 'google', label: 'Google', icon: 'inbox' }] : []),
-  { id: 'memory', label: 'Memory', icon: 'inbox' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
-  { id: 'analytics', label: 'Analytics', icon: 'analytics' },
+const groups: { title: string; items: NavItem[] }[] = [
+  { title: 'Overview', items: [
+    { id: 'home', label: 'Home', icon: 'home' },
+    { id: 'analytics', label: 'Analytics', icon: 'analytics' },
+  ] },
+  { title: 'Planning', items: [
+    { id: 'tasks', label: 'Tasks', icon: 'tasks' },
+    { id: 'projects', label: 'Projects', icon: 'projects' },
+    { id: 'agendas', label: 'Agendas', icon: 'target' },
+    { id: 'timetable', label: 'Timetable', icon: 'timetable' },
+  ] },
+  { title: 'Assistant', items: [
+    { id: 'chat', label: 'Chat', icon: 'chat' },
+    { id: 'suggestions', label: 'Suggestions', icon: 'suggestions' },
+    { id: 'memory', label: 'Memory', icon: 'sparkles' },
+  ] },
+  { title: 'Workspace', items: [
+    ...(desktop ? [{ id: 'google', label: 'Google', icon: 'inbox' }] : []),
+    { id: 'settings', label: 'Settings', icon: 'settings' },
+  ] },
 ]
 
 const props = withDefaults(

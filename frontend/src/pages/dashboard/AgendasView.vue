@@ -28,7 +28,12 @@ async function load() {
     error.value = String(e)
   }
 }
-useWorkspace(load)
+import { nextTick as afterRender } from 'vue'
+useWorkspace(async () => {
+  await load()
+  await afterRender()
+  document.querySelector('.found-item, [data-found]')?.scrollIntoView({ block: 'center' })
+})
 function start(a?: Agenda) {
   draft.value = {
     title: a?.title ?? '',
@@ -44,7 +49,7 @@ function save(a?: Agenda) {
 <template>
   <section class="planner grid gap-3">
     <p v-if="error" role="alert">{{ error }} <button class="act" @click="load">Retry</button></p>
-    <article v-for="a in [undefined, ...agendas]" :key="a?.id || 'new'" :class="{ panel: a }">
+    <article v-for="a in [undefined, ...agendas]" :data-found="(a && a.id === $route.query.id) || undefined" :key="a?.id || 'new'" :class="{ panel: a }">
       <div class="flex flex-wrap items-center gap-2">
         <div class="grow min-w-0 break-words">
           <h2>

@@ -4,7 +4,7 @@ import {
   google,
   blank,
   names,
-  services,
+  serviceGroups,
   accountFilter,
   type Account,
   type Status,
@@ -171,7 +171,7 @@ function disconnect() {
         mail, inviting people or changing Google files.
       </p>
       <div class="overflow-auto">
-        <table class="w-full text-sm">
+        <table class="permissions w-full text-sm">
           <thead>
             <tr>
               <th class="text-left">Service</th>
@@ -182,12 +182,13 @@ function disconnect() {
               <th>Chat search</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="s in services" :key="s" class="border-t border-white/10">
+          <tbody v-for="group in serviceGroups" :key="group.name">
+            <tr><th scope="rowgroup" colspan="6" class="text-left py-2 text-blue-200">{{ group.name }}</th></tr>
+            <tr v-for="s in group.items" :key="s" class="border-t border-white/10">
               <td class="py-3">{{ names[s] }}</td>
               <td
                 v-for="k in ['read', 'write', 'ai', 'memory', 'chat'] as const"
-                :key="k"
+                :key="k" :data-permission="k === 'chat' ? 'Chat search' : k === 'ai' ? 'AI' : k"
                 class="text-center"
               >
                 <input
@@ -236,3 +237,19 @@ function disconnect() {
     >
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 640px) {
+  .permissions, .permissions tbody, .permissions th { display: block }
+  .permissions thead { display: none }
+  .permissions tr { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 10px }
+  .permissions td:first-child { width: 100%; font-weight: 600; padding-bottom: 0 }
+  .permissions td[data-permission]:has(input) {
+    display: grid; justify-items: center; gap: 6px; font-size: 12px;
+  }
+  .permissions td[data-permission]:has(input)::before {
+    content: attr(data-permission); text-transform: capitalize;
+  }
+  .permissions input { width: 18px; height: 18px }
+}
+</style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { computed, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import { useWorkspace } from '../../lib/workspace'
@@ -8,7 +9,7 @@ type Note = { id: string; title: string; body: string; updated: string }
 type Library = { notes: Note[]; enabled: boolean; last: string | null }
 const library = ref<Library>({ notes: [], enabled: false, last: null })
 const query = ref(''),
-  selected = ref(''),
+  selected = ref(String(useRoute().query.id ?? '')),
   error = ref(''),
   busy = ref(false)
 const draft = ref({ title: '', body: '' })
@@ -106,7 +107,7 @@ async function change(n?: Note, remove = false) {
             v-for="n in results"
             :key="n.id"
             class="text-left w-full p-3 border-b border-white/10 hover:underline"
-            :class="note?.id === n.id ? 'bg-white text-black' : ''"
+            :class="note?.id === n.id ? 'bg-accent text-black' : ''"
             @click="selected = n.id"
           >
             <small class="block uppercase tracking-widest opacity-70">{{ source(n.id) }}</small

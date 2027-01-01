@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   google,
   names,
-  services,
+  serviceGroups,
   accountFilter,
   chatContext,
   type Account,
@@ -21,7 +21,7 @@ import { invalidate, today } from '../../lib/workspace'
 import GoogleSetup from './GoogleSetup.vue'
 const router = useRouter()
 const status = ref<Status>({ configured: false, accounts: [] })
-const setup = ref(false)
+const setup = ref(router.currentRoute.value.query.setup === '1')
 const service = ref<Service>('gmail')
 const rows = ref<(Entry & { account: Account })[]>([])
 type Row = Entry & { account: Account }
@@ -366,7 +366,7 @@ const conflict = computed(
         <option v-for="a in status.accounts" :key="a.id" :value="a.id">{{ a.email }}</option>
       </select>
       <button class="act" :disabled="busy || !accounts.length" @click="sync">Sync now</button>
-      <button class="act ml-auto" @click="setup = !setup">
+      <button v-if="status.accounts.length" class="act ml-auto" @click="setup = !setup">
         {{ setup ? 'Back to services' : 'Accounts & permissions' }}
       </button>
     </div>
@@ -381,9 +381,13 @@ const conflict = computed(
     </div>
     <GoogleSetup v-if="setup" :status="status" @reload="reload" />
     <fieldset v-else :disabled="busy" class="grid gap-3 min-w-0">
-      <nav class="flex flex-wrap gap-2">
+      <nav aria-label="Google services" class="flex flex-wrap gap-4">
+        <div v-for="group in serviceGroups" :key="group.name">
+          <p class="mb-1 text-xs">{{ group.name }}</p>
+          <div class="flex flex-wrap gap-1">
         <button
-          v-for="s in services"
+          v-for="s in group.items"
+          :aria-pressed="service === s"
           :key="s"
           class="act"
           :class="{ primary: service === s }"
@@ -391,6 +395,8 @@ const conflict = computed(
         >
           {{ names[s] }}
         </button>
+          </div>
+        </div>
       </nav>
       <p v-if="!accounts.some((a) => a.permissions[service]?.read)">
         Enable {{ names[service] }} in Accounts & permissions.

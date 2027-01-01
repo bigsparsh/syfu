@@ -12,7 +12,12 @@ export const names = {
   slides: 'Slides',
 }
 export type Service = keyof typeof names
-export const services = Object.keys(names) as Service[]
+export const serviceGroups: { name: string; items: Service[] }[] = [
+  { name: 'Mail & planning', items: ['gmail', 'calendar', 'tasks'] },
+  { name: 'Files & photos', items: ['drive', 'photos'] },
+  { name: 'Documents', items: ['docs', 'sheets', 'slides'] },
+]
+export const services = serviceGroups.flatMap(group => group.items)
 export type Flags = { read: boolean; write: boolean; ai: boolean; memory: boolean; chat: boolean }
 export type Account = {
   id: string

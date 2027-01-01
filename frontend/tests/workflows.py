@@ -99,6 +99,7 @@ def workflows(page, base):
              "uploader": "3Blue1Brown" if name.startswith("Vector") else "Other"}
             for name, key in [("Vector basics", "abcdefghijk"), ("Matrix basics", "12345678901")]
         ]
+        page.get_by_role("link", name="Videos & interests").click()
         page.get_by_label("Suggest videos on Home").check()
         page.get_by_label("Interests", exact=True).fill("Math, math")
         page.get_by_label("YouTube channels").fill("3Blue1Brown")
@@ -148,6 +149,7 @@ def workflows(page, base):
         click("Useful")
         expect(page.get_by_text("Feedback saved.", exact=False)).to_be_visible()
         click("Settings")
+        page.get_by_role("link", name="Videos & interests").click()
         click("Reset viewing feedback (1)")
         expect(page.get_by_text("Reset viewing feedback", exact=False)).to_have_count(0)
         click("Reset hidden videos (1)")
@@ -304,7 +306,100 @@ def workflows(page, base):
     save()
     expect(page.get_by_text("Created task for Reference")).to_be_visible()
     delete("research")
+    workspace_features(page, base)
     assert not errors, errors
+
+
+def workspace_features(page, base):
+    dialog = page.get_by_role("dialog")
+    def click(label):
+        page.get_by_role("button", name=label, exact=True).click()
+    page.keyboard.press("Alt+n")
+    dialog.get_by_label("Title").fill("Quick test")
+    dialog.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Task added")).to_be_visible()
+    page.keyboard.press("Control+k")
+    dialog.get_by_label("Search workspace").fill("Quick test")
+    dialog.get_by_role("button", name="Quick test tasks").click()
+    expect(page.locator("[data-found]")).to_contain_text("Quick test")
+    click("Quick capture")
+    dialog.get_by_label("Save as").select_option(label="Idea in Memory")
+    dialog.get_by_label("Title").fill("Quick thought")
+    dialog.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Idea saved in Memory")).to_be_visible()
+    click("Dismiss notice")
+    click("Notifications")
+    expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
+    click("Close")
+    click("Focus timer")
+    dialog.get_by_role("button", name="Start").click()
+    expect(dialog.get_by_text("24:59")).to_be_visible()
+    click("Pause")
+    click("Reset")
+    page.keyboard.press("Escape")
+    click("Home")
+    click("Customize")
+    page.get_by_role("checkbox", name="Schedule").locator("../..").drag_to(
+        page.get_by_role("checkbox", name="Overview").locator("../.."))
+    expect(page.get_by_role("button", name="Move Schedule up")).to_be_disabled()
+    click("Move Schedule down")
+    click("Move Schedule up")
+    page.get_by_role("checkbox", name="Overview").uncheck()
+    page.reload()
+    click("Customize")
+    expect(page.get_by_role("checkbox", name="Overview")).not_to_be_checked()
+    expect(page.get_by_role("button", name="Move Schedule up")).to_be_disabled()
+    click("Reset layout")
+    click("Done")
+    click("Settings")
+    page.get_by_role("link", name="Appearance").click()
+    page.get_by_label("Theme").select_option("light")
+    click("Mint")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    expect(page.get_by_role("button", name="Mint")).to_have_attribute("aria-pressed", "true")
+    page.get_by_label("Theme").select_option("dark")
+    click("Analytics")
+    page.route("**/week/review?*", lambda r: r.fulfill(json={"review":"Mock review"}))
+    click("Generate AI review")
+    expect(page.get_by_text("Mock review")).to_be_visible()
+    check_widths(page, base)
+    page.keyboard.press("Control+/")
+    expect(dialog.get_by_text("Ctrl K")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Alt+1")
+    expect(page.get_by_text("Workspace overview")).to_be_visible()
+    page.clock.install()
+    page.reload()
+    click("Focus timer")
+    dialog.get_by_role("button", name="Start").click()
+    page.clock.fast_forward(1501000)
+    expect(dialog.get_by_text("05:00")).to_be_visible()
+    click("Close")
+    expect(page.get_by_text("Focus complete", exact=False)).to_be_visible()
+
+
+def check_widths(page, base):
+    failures = []
+    for width in [320,390,1024,1366]:
+        page.set_viewport_size({"width":width,"height":800})
+        for name in "home tasks agendas projects timetable chat memory settings suggestions analytics".split():
+            page.goto(base + "/#/dashboard/" + name)
+            expect(page.locator("h1").first).to_have_text(name, ignore_case=True)
+            page.wait_for_timeout(300)
+            problem = page.locator(".workspace-content").evaluate("""el => {
+                const nested = [...el.querySelectorAll('div,section,form,fieldset,nav,article')].filter(c =>
+                    c.clientWidth && c.scrollWidth > c.clientWidth + 3 && !c.closest('.overflow-x-auto')
+                    && !c.classList.contains('truncate'))
+                if (nested.length) return nested.slice(0,3).map(c=>[c.className,c.scrollWidth-c.clientWidth])
+                if (el.scrollWidth <= el.clientWidth + 1) return ''
+                return [el.scrollWidth-el.clientWidth,...Array.from(el.querySelectorAll('*'))
+                    .filter(c=>c.getBoundingClientRect().right>el.getBoundingClientRect().right+1)
+                    .slice(0,4).map(c=>c.tagName+' '+c.className)]
+            }""")
+            if problem:
+                failures.append((width,name,problem))
+    assert not failures, failures
 
 
 def main():

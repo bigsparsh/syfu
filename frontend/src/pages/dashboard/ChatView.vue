@@ -2,7 +2,7 @@
   <div class="flex h-[calc(100dvh-5rem)] lg:h-full min-w-0 relative">
     <div class="min-w-0 flex-1 flex flex-col">
       <!-- thread header -->
-      <div class="relative h-12 flex items-center gap-2 px-4 border-b border-white/15 shrink-0">
+      <div class="relative min-h-12 flex flex-wrap items-center gap-2 px-2 sm:px-4 border-b border-white/15 shrink-0">
         <Icon name="chat" :size="16" class="text-white" />
         <h2 class="text-[11px] font-bold tracking-[0.22em] text-white uppercase sora">Assistant</h2>
         <span
@@ -82,7 +82,7 @@
                 <span class="mt-0.5 block truncate text-[10px] text-zinc-500">{{ preview(t) }}</span>
               </button>
               <button
-                class="shrink-0 px-2.5 text-[14px] text-zinc-600 hover:text-red-300 transition-colors disabled:opacity-30"
+                class="shrink-0 px-2.5 text-[14px] text-zinc-500 hover:text-red-300 transition-colors disabled:opacity-30"
                 title="Delete chat"
                 :disabled="sending"
                 @click="removeThread(t.id)"
@@ -103,7 +103,7 @@
           class="max-w-[75%] px-3.5 py-2 text-[13px] leading-relaxed break-words"
           :class="[
             m.from === 'me'
-              ? 'bg-white text-black self-end'
+              ? 'bg-accent text-black self-end'
               : 'bg-neutral-900 border border-white/15 text-zinc-200 self-start',
             !m.text && sending ? 'hidden' : '',
           ]"
@@ -177,7 +177,7 @@
             class="ml-1 h-6 px-2 border text-[9px] font-bold uppercase tracking-wider transition-colors disabled:opacity-30"
             :class="
               previewing
-                ? 'border-white bg-white text-black'
+                ? 'border-accent bg-accent text-black'
                 : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
             "
             :disabled="sending"
@@ -185,7 +185,7 @@
           >
             {{ previewing ? 'Edit' : 'Preview' }}
           </button>
-          <span class="ml-auto hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-600">
+          <span class="ml-auto hidden sm:inline text-[9px] uppercase tracking-wider text-zinc-500">
             Enter to send · Shift+Enter for a new line
           </span>
         </div>
@@ -194,7 +194,7 @@
           <!-- rendered markdown preview -->
           <div
             v-if="previewing"
-            class="flex-1 min-h-[104px] max-h-[240px] overflow-y-auto px-3.5 py-3 border border-white/15 bg-neutral-950 text-[14px] text-zinc-200"
+            class="flex-1 min-w-0 min-h-[104px] max-h-[240px] overflow-y-auto px-3.5 py-3 border border-white/15 bg-neutral-950 text-[14px] text-zinc-200"
           >
             <MarkdownBody v-if="draft.trim()" :content="draft" />
             <p v-else class="text-zinc-500">Nothing to preview yet — switch to Edit and start typing.</p>
@@ -208,13 +208,13 @@
             :disabled="sending"
             rows="3"
             placeholder="Ask SYFU to plan your day… Markdown works here: **bold**, `code`, - lists"
-            class="flex-1 min-h-[104px] max-h-[240px] px-3.5 py-3 bg-transparent border border-white/15 text-white text-[14px] leading-relaxed placeholder:text-zinc-500 outline-none focus:border-white/40 disabled:opacity-60 resize-none overflow-y-auto"
+            class="flex-1 min-w-0 min-h-[104px] max-h-[240px] px-3.5 py-3 bg-transparent border border-white/15 text-white text-[14px] leading-relaxed placeholder:text-zinc-500 outline-none focus:border-white/40 disabled:opacity-60 resize-none overflow-y-auto"
             @keydown="onComposerKeydown"
             @input="autosize"
           ></textarea>
 
           <button
-            class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-white text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+            class="h-11 shrink-0 px-5 text-[11px] font-bold uppercase tracking-wider bg-accent text-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
             :disabled="sending || !draft.trim()"
             @click="send"
           >

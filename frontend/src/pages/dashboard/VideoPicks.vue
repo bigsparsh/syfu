@@ -170,7 +170,7 @@ onMounted(() => request('', 'GET'))
     <template v-else>
       <div class="flex flex-wrap gap-3 items-center">
         <h2>{{ feed.enabled || !feed.configured ? 'YouTube suggestions' : 'Watch later' }}</h2>
-        <RouterLink class="ml-auto underline" to="/dashboard/settings">
+        <RouterLink class="ml-auto underline" to="/dashboard/settings?section=videos">
           {{ feed.enabled ? 'Edit interests' : 'Set up suggestions' }}
         </RouterLink>
       </div>

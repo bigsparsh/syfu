@@ -1,5 +1,15 @@
 @import 'tailwindcss';
 
+@theme {
+  --color-black: #0b0e16;
+  --color-neutral-950: #101420;
+  --color-neutral-900: #171d2c;
+  --color-neutral-800: #242d43;
+  --color-accent: #b3bdff;
+  --color-zinc-500: #949fb9;
+  --color-zinc-400: #adb7cc;
+}
+
 .sora {
   font-family: 'Sora', sans-serif;
 }
@@ -9,11 +19,16 @@
 
 :root {
   color-scheme: dark;
+  accent-color: var(--color-accent);
+  --surface: #141a28;
+  --divider: #30394e;
+  --control: #1d2537;
+  --stroke: #47536e;
 }
 
 html,
 body {
-  background: #000;
+  background: var(--color-black);
   color: #fff;
 }
 
@@ -24,7 +39,7 @@ body {
 
 body {
   margin: 0;
-  font-family: 'Space Grotesk', 'Sora', sans-serif;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -54,17 +69,17 @@ html {
   font-size: 24px;
 }
 
-/* Thin, neutral scrollbars that match the B&W aesthetic */
+/* Scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
+  scrollbar-color: var(--stroke) transparent;
 }
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: var(--stroke);
   border-radius: 0;
 }
 
@@ -102,21 +117,21 @@ html {
 }
 .planner h2 {
   font:
-    700 11px Sora,
+    600 16px Sora,
     sans-serif;
-  text-transform: uppercase;
-  letter-spacing: 0.16em;
-  color: #b6b6be;
+  letter-spacing: -0.01em;
+  color: #f1f5f9;
   margin-bottom: 10px;
 }
 .planner p {
-  color: #aaaab2;
+  color: var(--color-zinc-400);
   line-height: 1.6;
 }
 .panel,
 dialog.planner {
-  background: #0e0e0f;
-  border: 1px solid #343436;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
   padding: clamp(14px, 2vw, 26px);
 }
 dialog.planner {
@@ -136,8 +151,9 @@ dialog.planner::backdrop {
 }
 .planner :is(input:not([type='checkbox']), textarea, select) {
   display: block;
-  background: #19191b;
-  border: 1px solid #444;
+  border-radius: 7px;
+  background: var(--control);
+  border: 1px solid var(--stroke);
   padding: 9px;
   width: 100%;
   margin-top: 5px;
@@ -150,18 +166,30 @@ dialog.planner::backdrop {
   margin: 0;
 }
 .act {
+  border-radius: 7px;
+  min-height: 36px;
   padding: 7px 12px;
-  background: #171717;
+  background: var(--control);
   color: #fafafa;
-  border: 1px solid #454545;
-  font-size: 12px;
+  border: 1px solid var(--stroke);
+  font-size: 13px;
   cursor: pointer;
   font-weight: 600;
 }
-.act.primary,
-.act:hover {
-  background: white;
-  color: black;
+.act:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+.act.primary {
+  background: var(--color-accent);
+  border-color: transparent;
+  color: var(--color-black);
+}
+.act.primary:hover:not(:disabled) {
+  background: #cdd4ff;
+}
+.planner a.underline {
+  color: var(--color-accent);
+  text-underline-offset: 3px;
 }
 .act.danger {
   color: #fda4af;
@@ -175,11 +203,67 @@ dialog.planner::backdrop {
   flex-wrap: wrap;
   gap: 10px;
   padding: 15px 0;
-  border-top: 1px solid #303030;
+  border-top: 1px solid var(--divider);
 }
 .compact .line {
   padding: 6px 0;
 }
 .planner a:hover {
   text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.act:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-black: #f5f7fc;
+  --color-white: #141c30;
+  --color-neutral-950: #fff;
+  --color-neutral-900: #e9eef8;
+  --color-neutral-800: #dfe6f3;
+  --color-zinc-100: #172039;
+  --color-zinc-200: #253049;
+  --color-zinc-300: #31405e;
+  --color-zinc-400: #465570;
+  --color-zinc-500: #536281;
+  --color-zinc-600: #58637c;
+  --surface: white;
+  --control: #edf1f9;
+  --divider: #d2daea;
+  --stroke: #8798b6;
+  --color-amber-950: #ffefbf;
+  --color-sky-950: #dbeafe;
+  --color-amber-200: #85500a;
+  --color-amber-300: #854100;
+  --color-emerald-300: #076751;
+  --color-sky-300: #075985;
+  --color-red-300: #b42342;
+  --color-blue-200: #294698;
+}
+body, .planner h2, dialog.planner, .planner :is(input:not([type='checkbox']), textarea, select), .act:not(.primary):not(.danger) {
+  color: var(--color-white);
+}
+.planner label { color: var(--color-zinc-300) }
+.act.primary { color: var(--color-black) }
+[data-theme='light'] .act.primary:hover:not(:disabled) { background: #243353 }
+[data-theme='light'] .act.danger { color: #a21736 }
+[data-theme='light'] .act.danger:hover { background: #ffe4eb }
+.found-item, [data-found] { box-shadow: inset 0 0 0 2px var(--color-accent) }
+.workspace-content { min-width: 0; overflow-wrap: anywhere }
+.workspace-content :where(.grid, .flex, .panel, fieldset, .grid > *, input, textarea, select) {
+  min-width: 0;
+}
+.workspace-content :where(input, textarea, select, img, video, pre) { max-width: 100% }
+.workspace-content pre { overflow-x: auto }
+@media (max-width: 640px) {
+  .workspace-content :where(.flex:not(.flex-col):not(.flex-wrap):not(.overflow-x-auto)) {
+    max-width: 100%;
+  }
 }

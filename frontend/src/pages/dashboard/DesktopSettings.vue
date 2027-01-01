@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import { downloadBackup } from '../../lib/desktop'
+defineProps<{ section: string }>()
 type Config = { saved: boolean; environment: boolean; model: string; defaults: string[] }
 const state = ref<Config>()
 const key = ref(''),
@@ -33,13 +34,14 @@ async function change(method = 'GET') {
   }
 }
 onMounted(() => change())
+const backupMessage = ref('')
 async function backup() {
   busy.value = true
   try {
     await downloadBackup()
-    message.value = 'Backup download started.'
+    backupMessage.value = 'Backup download started.'
   } catch (e) {
-    message.value = String(e)
+    backupMessage.value = String(e)
   } finally {
     busy.value = false
   }
@@ -51,7 +53,7 @@ async function quit() {
 }
 </script>
 <template>
-  <section class="planner panel grid gap-4 max-w-xl mt-4">
+  <section v-show="section === 'gemini'" class="planner panel grid gap-4 max-w-xl">
     <h2>Gemini</h2>
     <p v-if="state">
       {{
@@ -77,6 +79,8 @@ async function quit() {
       </button>
     </div>
     <p role="status">{{ message }}</p>
+  </section>
+  <section v-show="section === 'backup'" class="planner panel grid gap-4 max-w-xl">
     <h2>Backup and recovery</h2>
     <p>{{ workspace }}</p>
     <p>
@@ -88,6 +92,7 @@ async function quit() {
       To restore, quit SYFU and run Restore from your application folder. Use a trusted backup ZIP. The
       previous workspace is kept separately.
     </p>
-    <button class="act" @click="quit">Quit SYFU</button>
+    <p role="status">{{ backupMessage }}</p>
+    <button class="act danger" @click="quit">Quit SYFU</button>
   </section>
 </template>

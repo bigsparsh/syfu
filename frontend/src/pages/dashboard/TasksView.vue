@@ -14,7 +14,7 @@
           class="h-8 w-36 px-2.5 bg-transparent border border-white/15 text-white text-[11px] placeholder:text-zinc-500 outline-none"
         />
         <button
-          class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+          class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-accent text-black"
           aria-label="New"
           @click="openCreate"
         >
@@ -31,7 +31,7 @@
         :key="f.id"
         class="px-3 h-7 text-[10px] font-bold uppercase tracking-wider"
         :class="
-          filter === f.id ? 'bg-white text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
+          filter === f.id ? 'bg-accent text-black' : 'bg-neutral-900 text-white hover:bg-neutral-800'
         "
         @click="filter = f.id"
       >
@@ -76,7 +76,7 @@
         v-for="(task, i) in visibleTasks"
         :key="task.id"
         v-motion
-        class="flex flex-wrap items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
+         :data-found="task.id === $route.query.id || undefined" class="flex flex-wrap items-start gap-3 px-3 py-2.5 border-b border-white/[0.08] bg-neutral-950"
         :class="task.completed ? 'opacity-60' : ''"
         :initial="{ opacity: 0, y: 10 }"
         :animate="{ opacity: 1, y: 0 }"
@@ -85,7 +85,7 @@
         <!-- complete toggle -->
         <button
           class="w-5 h-5 shrink-0 flex items-center justify-center border border-white/30"
-          :class="task.completed ? 'bg-white text-black' : 'text-white'"
+          :class="task.completed ? 'bg-accent text-black' : 'text-white'"
           :title="task.completed ? 'Mark incomplete' : 'Mark complete'"
           @click="toggleComplete(task)"
         >
@@ -239,7 +239,7 @@
         >
         <button
           type="submit"
-          class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+          class="h-8 px-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-accent text-black"
           :disabled="busy"
         >
           {{ editing ? 'Save' : 'Create' }}
@@ -325,7 +325,12 @@ async function load() {
   }
 }
 
-useWorkspace(load)
+import { nextTick as afterRender } from 'vue'
+useWorkspace(async () => {
+  await load()
+  await afterRender()
+  document.querySelector('.found-item, [data-found]')?.scrollIntoView({ block: 'center' })
+})
 
 // ---------------------------------------------------------------------------
 // Row actions
@@ -455,7 +460,7 @@ const labelFor = (p: Priority) => ({ important: 'Important', do_it: 'Do it', chi
 
 const prioClass = (p: Priority) =>
   ({
-    important: 'bg-white text-black',
+    important: 'bg-accent text-black',
     do_it: 'bg-zinc-300 text-black',
     chill: 'bg-black text-white border border-white/50',
   })[p]

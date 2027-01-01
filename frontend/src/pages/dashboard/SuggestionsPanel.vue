@@ -17,7 +17,7 @@
         <p class="text-[10.5px] text-zinc-400 mt-1.5 leading-snug line-clamp-3">{{ item.body }}</p>
       </div>
       <button
-        class="shrink-0 h-7 px-2.5 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+        class="shrink-0 h-7 px-2.5 text-[10px] font-bold uppercase tracking-wider bg-accent text-black"
       >
         {{ item.cta }}
       </button>

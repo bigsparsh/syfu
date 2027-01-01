@@ -18,7 +18,7 @@ export interface GanttRow {
     <div class="relative flex-1 min-h-0 overflow-auto" @mouseleave="hideTooltip">
       <div class="flex items-stretch">
         <!-- left gutter: labels -->
-        <div class="sticky left-0 z-20 self-stretch w-[164px] shrink-0 bg-neutral-950 border-r border-white/15">
+        <div class="sticky left-0 z-20 self-stretch w-[38%] max-w-[164px] shrink-0 bg-neutral-950 border-r border-white/15">
           <div class="h-7 border-b border-white/15"></div>
           <div
             v-for="row in rows"
@@ -38,16 +38,16 @@ export interface GanttRow {
         </div>
 
         <!-- right: ruler + lanes -->
-        <div class="shrink-0" :style="{ width: contentW + 'px' }">
+        <div class="flex-1 min-w-0 px-4">
           <!-- ruler -->
-          <div class="sticky top-0 z-10 relative h-7 border-b border-white/15 bg-neutral-950">
+          <div ref="ruler" class="sticky top-0 z-10 h-7 border-b border-white/15 bg-neutral-950">
             <div
               v-for="hour in hours"
               :key="hour"
-              class="absolute top-0 h-full flex flex-col justify-center"
+              class="absolute top-0 h-full flex flex-col justify-center w-0"
               :style="{ left: hourLeft(hour) + 'px' }"
             >
-              <span class="text-[9px] text-zinc-500 -translate-x-1/2 tabular-nums">{{ formatHour(hour) }}</span>
+              <span class="text-[9px] self-center text-zinc-500 tabular-nums">{{ formatHour(hour) }}</span>
             </div>
           </div>
 
@@ -105,7 +105,7 @@ export interface GanttRow {
     </div>
 
     <!-- Legend -->
-    <div class="flex items-center gap-4 px-4 h-9 border-t border-white/15 shrink-0">
+    <div class="flex flex-wrap items-center gap-2 px-2 py-2 border-t border-white/15 shrink-0">
       <div v-for="item in legend" :key="item.label" class="flex items-center gap-1.5">
         <span class="w-2.5 h-2.5 inline-block" :class="item.cls"></span>
         <span class="text-[9px] uppercase tracking-wider text-zinc-400">{{ item.label }}</span>
@@ -134,7 +134,7 @@ export interface GanttRow {
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, onMounted, onUnmounted, ref } from 'vue'
 
 const props = withDefaults(defineProps<{ rows: GanttRow[]; showNow?: boolean }>(), {
   showNow: true,
@@ -142,7 +142,13 @@ const props = withDefaults(defineProps<{ rows: GanttRow[]; showNow?: boolean }>(
 
 const rowHeight = 46
 const markerH = 14
-const hourW = 88
+const ruler = ref<HTMLElement>()
+const contentW = ref(0)
+const observer = new ResizeObserver(([entry]) => {
+  if (entry) contentW.value = entry.contentRect.width
+})
+onMounted(() => observer.observe(ruler.value!))
+onUnmounted(() => observer.disconnect())
 
 const timelineStart = computed(() =>
   props.rows.length
@@ -157,24 +163,26 @@ const timelineEnd = computed(() =>
 )
 
 const spanMinutes = computed(() => Math.max(60, timelineEnd.value - timelineStart.value))
-const contentW = computed(() => (spanMinutes.value / 60) * hourW)
-const pxPerMin = computed(() => hourW / 60)
+const pxPerMin = computed(() => contentW.value / spanMinutes.value)
 
 const hours = computed(() => {
   const list: number[] = []
-  for (let minute = timelineStart.value; minute <= timelineEnd.value; minute += 60) {
+  const step = 60 * Math.ceil(spanMinutes.value / 60 / Math.max(1, Math.floor(contentW.value / 42)))
+  for (let minute = timelineStart.value; minute < timelineEnd.value; minute += step) {
     list.push(minute)
   }
+  if (timelineEnd.value - list[list.length - 1]! < step / 2 && list.length > 1) list.pop()
+  list.push(timelineEnd.value)
   return list
 })
 
-const hourLeft = (minute: number) => ((minute - timelineStart.value) / 60) * hourW
+const hourLeft = (minute: number) => (minute - timelineStart.value) * pxPerMin.value
 const barLeftPx = (row: GanttRow) => (row.start - timelineStart.value) * pxPerMin.value
 const barWidthPx = (row: GanttRow) =>
-  Math.max(2, (row.end - row.start) * pxPerMin.value)
+  Math.min(contentW.value - barLeftPx(row), Math.max(2, (row.end - row.start) * pxPerMin.value))
 
 function formatHour(minute: number): string {
-  const hour = Math.floor(minute / 60)
+  const hour = Math.floor(minute / 60) % 24
   const h = hour % 12 === 0 ? 12 : hour % 12
   return h + (hour >= 12 ? 'p' : 'a')
 }

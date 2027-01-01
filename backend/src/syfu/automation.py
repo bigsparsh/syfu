@@ -175,3 +175,36 @@ def week(day: date):
                 duration = datetime.combine(day, slot.timeTo) - datetime.combine(day, slot.timeFrom)
                 days[index]["minutes"] += max(0, int(duration.total_seconds() / 60))
     return dict(days=days, finished=finished, due=due, projects=projects)
+
+
+@router.post("/week/review")
+def review_week(day: date):
+    """Only summarize aggregate metrics on explicit request."""
+    import json
+    import os
+    from google import genai
+    from google.genai import types
+    from syfu import provider
+    from syfu.agents.agent import GEMINI_LITE_MODELS
+
+    token = provider.read_key() or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    if not token:
+        raise HTTPException(503, "Configure Gemini to generate a weekly review.")
+    report = week(day)
+    metrics = dict(days=report["days"], still_due=sum(not t["completed"] for t in report["due"]))
+    prompt = (
+        "Review these seven days in under 120 words. Give a concrete observation and two "
+        "practical planning suggestions. Minutes are scheduled, not worked. Do not infer "
+        "productivity or reasons for gaps. If data is sparse, acknowledge that. Plain text. "
+        + json.dumps(metrics, default=str)
+    )
+    try:
+        with genai.Client(api_key=token, http_options=types.HttpOptions(timeout=45000)) as client:
+            result = client.models.generate_content(model=provider.models(GEMINI_LITE_MODELS)[0],
+                                                    contents=prompt)
+            answer = (result.text or "").strip()
+    except Exception:
+        raise HTTPException(502, "Gemini review failed. Check the model, connection and quota.") from None
+    if not answer:
+        raise HTTPException(502, "Gemini returned an empty review.")
+    return {"review": answer}

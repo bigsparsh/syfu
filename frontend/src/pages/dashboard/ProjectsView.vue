@@ -63,7 +63,7 @@
           {{ error }} — start the backend and refresh.
         </div>
         <button
-          class="px-3 h-8 text-[10px] font-bold uppercase tracking-wider bg-white text-black"
+          class="px-3 h-8 text-[10px] font-bold uppercase tracking-wider bg-accent text-black"
           @click="load"
         >
           Retry
@@ -91,7 +91,7 @@
               v-for="project in sortedProjects"
               :key="project.id"
               class="w-full text-left px-3 py-2.5 border-b border-white/[0.08] transition-colors"
-              :class="project.id === selectedId ? 'bg-white text-black' : 'text-white hover:bg-white/5'"
+              :class="project.id === selectedId ? 'bg-accent text-black' : 'text-white hover:bg-white/5'"
               @click="selectedId = project.id"
             >
               <span class="flex items-center gap-2">
@@ -119,7 +119,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="text-lg font-bold text-white sora">{{ selected.title }}</h3>
               <span
-                class="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest bg-white text-black"
+                class="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest bg-accent text-black"
               >
                 {{ modelLabel(selected.sdlcModel) }}
               </span>
@@ -183,6 +183,7 @@
 </template>
 
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'
 import ResearchPanel from './ResearchPanel.vue'
@@ -232,7 +233,7 @@ async function save(p?: Project) {
   else selectedId.value = (await createProjects([draft.value]))[0]!.id
 }
 const projects = ref<Project[]>([])
-const selectedId = ref('')
+const selectedId = ref(String(useRoute().query.id ?? ''))
 const loading = ref(true)
 const error = ref<string | null>(null)
 

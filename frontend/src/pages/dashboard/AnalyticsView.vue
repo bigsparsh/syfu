@@ -8,8 +8,23 @@ const day = ref(today()),
 const minutes = computed(() => report.value?.days.reduce((sum, d) => sum + d.minutes, 0) ?? 0)
 const remaining = computed(() => report.value?.due.filter((t) => !t.completed) ?? [])
 const peak = computed(() => Math.max(1, ...(report.value?.days.map((d) => d.minutes) ?? [])))
+const review = ref('')
+const reviewing = ref(false)
+async function generate() {
+  const id = revision
+  reviewing.value = true
+  try {
+    const result = await automation<{ review: string }>('week/review?day=' + day.value, 'POST')
+    if (id === revision) review.value = result.review
+  } catch (e) {
+    if (id === revision) review.value = String(e)
+  } finally {
+    reviewing.value = false
+  }
+}
 let revision = 0
 async function load() {
+  review.value = ''
   const id = ++revision
   try {
     const next = await automation<Report>('week?day=' + day.value)
@@ -63,6 +78,14 @@ function download() {
     </div>
     <p role="alert" v-if="error">{{ error }}</p>
     <template v-else-if="report">
+      <section class="panel">
+        <h2>Weekly review</h2>
+        <p>Send dates, scheduled minutes, daily completion counts and the open due count to Gemini.</p>
+        <button class="act mt-2" :disabled="reviewing" @click="generate">
+          {{ reviewing ? 'Reviewing…' : 'Generate AI review' }}
+        </button>
+        <p role="status" class="whitespace-pre-wrap mt-2">{{ review }}</p>
+      </section>
       <div class="panel">
         <h2>Weekly report · {{ report.days[0]?.day }} — {{ report.days[6]?.day }}</h2>
         <div class="grid gap-3 sm:grid-cols-3 my-5">

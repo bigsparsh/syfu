@@ -45,16 +45,39 @@ def smoke(app, temp):
             assert page.request.get(origin + "/api/tasks").status == 403
             page.goto(url)
             page.get_by_role("button", name="Open settings").click()
+            page.get_by_label("Start", exact=True).fill("07:45")
+            page.get_by_role("link", name="Videos & interests").click()
+            expect(page.get_by_label("Start", exact=True)).to_be_hidden()
+            page.get_by_role("link", name="General", exact=True).click()
+            expect(page.get_by_label("Start", exact=True)).to_have_value("07:45")
+            page.set_viewport_size({"width":390, "height":844})
+            page.get_by_role("button", name="Open menu").click()
+            page.get_by_role("button", name="Home", exact=True).click()
+            expect(page.get_by_text("Open tasks", exact=True)).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.get_by_role("button", name="Open menu").click()
+            page.get_by_role("button", name="Settings", exact=True).click()
+            expect(page.locator("aside[inert]")).to_have_count(1)
+            expect(page.get_by_role("navigation", name="Main")).not_to_be_in_viewport()
+            page.set_viewport_size({"width":1280, "height":820})
+            page.get_by_role("link", name="Backup & recovery").click()
             expect(page.get_by_text("Download backup")).to_be_visible()
             assert page.request.get(origin+"/api/health").ok
             assert page.request.get(origin+"/api/provider").ok
             assert page.request.post(origin+"/api/desktop/quit",headers={"Origin":"https://invalid.test"}).status == 403
+            page.get_by_role("link", name="Gemini", exact=True).click()
             page.get_by_label("Model override").fill("test-model")
             page.get_by_text("Save provider").click()
             expect(page.get_by_text("Configuration saved.")).to_be_visible()
+            page.route("**/api/google", lambda route: route.fulfill(json=dict(configured=False, accounts=[])))
             page.get_by_role("button",name="Google",exact=True).click()
             expect(page.get_by_text("Connect Google · Desktop setup")).to_be_visible()
             expect(page.get_by_label("Desktop OAuth JSON")).to_be_visible()
+            page.set_viewport_size({"width":320, "height":760})
+            expect(page.get_by_label("Gmail read")).to_be_visible()
+            assert page.locator(".permissions").evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
+            page.set_viewport_size({"width":1280, "height":820})
+            page.unroute("**/api/google")
             services=["gmail","calendar","tasks","photos","drive","docs","sheets","slides"]
             flags={s:dict(read=True,write=s!="photos",ai=True,memory=False) for s in services}
             actions=[]
@@ -89,6 +112,7 @@ def smoke(app, temp):
                 expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
             page.unroute("**/api/google**",google_mock)
             page.get_by_role("button", name="Settings",exact=True).click()
+            page.get_by_role("link", name="Backup & recovery").click()
             assert page.request.post(origin+"/api/tasks",data={"tasks":[{"title":"Before"}]}).ok
             prefs = dict(enabled=True, interests=["Math"], channels=["3Blue1Brown"])
             assert page.request.put(origin+"/api/discovery", data=prefs).ok

@@ -10,6 +10,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import bell from 'lucide-static/icons/bell.svg?raw'
 import settings from 'lucide-static/icons/settings.svg?raw'
 import home from 'lucide-static/icons/home.svg?raw'
 import listTodo from 'lucide-static/icons/list-todo.svg?raw'
@@ -42,7 +43,7 @@ import circleCheck from 'lucide-static/icons/circle-check.svg?raw'
 import refreshCw from 'lucide-static/icons/refresh-cw.svg?raw'
 
 const ICONS: Record<string, string> = {
-  settings, home,
+  bell, settings, home,
   tasks: listTodo,
   projects: folder,
   timetable: calendarDays,

@@ -6,6 +6,8 @@ import Landing from './Landing.vue'
 import { createWebHashHistory, createRouter } from 'vue-router'
 import Dashboard from './pages/Dashboard.vue'
 import '@fontsource/sora'
+import '@fontsource/sora/600.css'
+import '@fontsource/sora/800.css'
 import '@fontsource/space-grotesk'
 
 const routes = [
