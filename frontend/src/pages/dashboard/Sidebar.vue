@@ -82,7 +82,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { reducedMotion } from '../../lib/motion'
 import Icon from '../../components/Icon.vue'
-import { desktop } from '../../lib/desktop'
+import { desktop, screenControls } from '../../lib/desktop'
 
 const EXPANDED_W = 232
 const COLLAPSED_W = 76
@@ -111,6 +111,7 @@ const groups: { title: string; items: NavItem[] }[] = [
     { id: 'jobs', label: 'Jobs', icon: 'bell' },
   ] },
   { title: 'Knowledge & insights', items: [
+    ...(screenControls ? [{ id: 'timeline', label: 'Timeline', icon: 'activity' }] : []),
     { id: 'memory', label: 'Memory', icon: 'sparkles' },
     { id: 'youtube', label: 'YouTube', icon: 'play' },
     { id: 'analytics', label: 'Analytics', icon: 'analytics' },

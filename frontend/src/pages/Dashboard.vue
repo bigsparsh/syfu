@@ -47,7 +47,11 @@
         <span class="hidden lg:inline text-[11px] text-zinc-400 tabular-nums">{{ today }}</span>
       </div>
 
-      <ReminderBar :center="center" :unread="unread" :message="message"
+      <RouterLink v-if="captureStatus" to="/dashboard/settings?section=screens"
+      class="flex justify-center gap-2 items-center text-sm py-2 bg-accent/15 text-accent">
+      <span class="rounded-full size-2 bg-red-400"></span>{{ captureStatus }} · Screen privacy
+    </RouterLink>
+    <ReminderBar :center="center" :unread="unread" :message="message"
         @clear="message = ''" @close="center = false" @count="count = $event" />
       <!-- Active view -->
       <div ref="content" :class="{ compact: preferences.compact }" class="workspace-content flex-1 min-h-0 overflow-y-auto">
@@ -55,6 +59,7 @@
         <HomeView v-if="active === 'home'" />
         <JobsView v-else-if="active === 'jobs'" />
         <TasksView :key="route.fullPath" v-else-if="active === 'tasks'" class="lg:h-full" />
+        <ScreenTimeline v-else-if="active === 'timeline' && screenControls" />
         <MemoryView :key="route.fullPath" v-else-if="active === 'memory'" />
         <GoogleHub v-else-if="active === 'google'" />
         <SettingsView v-else-if="active === 'settings'" />
@@ -74,10 +79,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { screenControls } from '../lib/desktop'
+const captureStatus = ref('')
+let screenTimer: number
+async function indicator() {
+  try {
+    const res = await fetch('/api/desktop/screens/indicator', {cache:'no-store'})
+    if (!res.ok) throw Error()
+    const state = await res.json()
+    captureStatus.value = state.enabled ? state.status : ''
+  } catch {
+    if (captureStatus.value) captureStatus.value = 'Capture status unavailable'
+  }
+}
+onMounted(() => {
+  if (!screenControls) return
+  void indicator()
+  screenTimer = window.setInterval(indicator, 3000)
+  window.addEventListener('screen-status',indicator)
+})
+onUnmounted(() => {
+  window.clearInterval(screenTimer)
+  window.removeEventListener('screen-status',indicator)
+})
 import { useRoute, useRouter } from 'vue-router'
 import { preferences } from '../lib/workspace'
 import JobsView from './dashboard/JobsView.vue'
+import ScreenTimeline from './dashboard/ScreenTimeline.vue'
 import MemoryView from './dashboard/MemoryView.vue'
 import GoogleHub from './dashboard/GoogleHub.vue'
 import SettingsView from './dashboard/SettingsView.vue'
@@ -120,6 +149,7 @@ const onSelect = (id: string) => {
 const titles: Record<string, string> = {
   google: 'Google Workspace',
   agendas: 'Agendas',
+  timeline: 'Screenshot timeline',
   memory: 'Memory',
   settings: 'Settings',
   home: 'Home',

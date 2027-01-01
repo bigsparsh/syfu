@@ -1,0 +1,80 @@
+"""Screen-specific OCR. Text stays transient, labels come from a fixed dictionary."""
+import io
+import re
+
+from PIL import Image, ImageOps, ImageStat
+
+from syfu.mail_ocr import recognize
+
+
+def regions(data, allowed):
+    """Split wide desktops before scaling so text from separate windows stays legible."""
+    with Image.open(io.BytesIO(data),formats=["PNG"]) as frame:
+        gray = frame.convert("L")
+    width,height = gray.size
+    cols = max((width+1599)//1600, 2 if width>=1280 and width>=height*1.4 else 1)
+    rows = (height+1599)//1600
+    for y in range(rows):
+        for x in range(cols):
+            if not allowed():
+                return
+            tile = gray.crop((x*width//cols,y*height//rows,(x+1)*width//cols,(y+1)*height//rows))
+            if ImageStat.Stat(tile.resize((64,64))).median[0]<110:
+                tile = ImageOps.invert(tile)
+            text = recognize(tile)
+            if len(text.strip())<24 and allowed():
+                alternate = recognize(ImageOps.invert(tile))
+                if len(alternate)>len(text):
+                    text = alternate
+            yield text
+    if rows*cols>1 and allowed():
+        # Full-width lines that crossed a tile edge may contain the only useful context.
+        yield recognize(gray)
+
+
+# Use visible UI signals even if classification fails. Never copy matched strings to Markdown.
+SIGNALS = (
+    ("screen capture and privacy settings", (r"screen privacy", r"capture boundaries", r"capture (?:enabled|now)", r"excluded windows applications")),
+    ("scheduled screenshots", (r"automatic (?:screen|capture|session)", r"screenshots?", r"every (?:5|five) min")),
+    ("OCR-based memory summaries", (r"\bocr\b",r"memory summar",r"screen context",r"local processing")),
+    ("code changes", (r"git (?:commit|push|diff)",r"pull request",r"changed files",r"code review",r"source control")),
+    ("calendar and scheduling", (r"calendar",r"event details",r"schedule",r"week view")),
+    ("email", (r"inbox",r"compose",r"sent mail",r"gmail")),
+    ("video playback", (r"youtube",r"subscri(?:be|ptions)",r"watch later",r"up next")),
+    ("tasks and planning", (r"tasks?",r"agenda",r"due date",r"timetable")),
+)
+APPS = ((r"\bcodex\b","Codex"),(r"\bsyfu\b","SYFU"),(r"visual studio code","Visual Studio Code"),
+        (r"\bgithub\b","GitHub"),(r"\bobsidian\b","Obsidian"),(r"\bgmail\b","Gmail"),
+        (r"\byoutube\b","YouTube"),(r"\bchatgpt\b","ChatGPT"))
+
+
+def listing(labels):
+    if len(labels)<=2:
+        return " and ".join(labels)
+    return ", ".join(labels[:-1])+", and "+labels[-1]
+
+
+def signals(panes):
+    descriptions = []
+    for pane in panes:
+        text = " ".join(pane.lower().split())
+        apps = [name for pattern,name in APPS if re.search(pattern,text)]
+        topics = [name for name,patterns in SIGNALS if sum(bool(re.search(p,text)) for p in patterns)>=2]
+        if not topics:
+            continue
+        if ("Codex" in apps or "ChatGPT" in apps) and re.search(r"new chat|follow.up|worked for|recents",text):
+            app = "Codex" if "Codex" in apps else "ChatGPT"
+            descriptions.append(f"A {app} conversation mentions {listing(topics[:3])}.")
+        elif "SYFU" in apps and re.search(r"screen privacy|capture boundaries|screen context",text):
+            descriptions.append(f"SYFU shows {topics[0]}.")
+    if descriptions:
+        return " ".join(dict.fromkeys(descriptions))
+    text = " ".join(" ".join(panes).lower().split())
+    apps = [name for pattern,name in APPS if re.search(pattern,text)]
+    topics = [name for name,patterns in SIGNALS if sum(bool(re.search(p,text)) for p in patterns)>=2]
+    labels = []
+    if apps:
+        labels.append("Visible references: "+listing(apps[:3]))
+    if topics:
+        labels.append("On screen: "+listing(topics[:3]))
+    return ". ".join(labels) + ("." if labels else "")

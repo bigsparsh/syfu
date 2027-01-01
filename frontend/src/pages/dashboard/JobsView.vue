@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScreenJobs from './ScreenJobs.vue'
+import { screenControls } from '../../lib/desktop'
 import MemoryJobs from './MemoryJobs.vue'
 import { computed, ref, onMounted } from 'vue'
 import { alerts, changeJob, desktopAlerts, due, formatTime, localTime, permission,
@@ -92,6 +94,7 @@ onMounted(refreshJobs)
         </div>
       </div>
     </section>
+    <ScreenJobs v-if="screenControls" />
     <div ref="maintenance" class="min-w-0"><MemoryJobs /></div>
   </div>
 </template>

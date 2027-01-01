@@ -60,6 +60,16 @@ def serve(sock, args, root):
     google_auth.active = True
     app.include_router(google_auth.router, prefix="/api")
 
+    lifecycle = {}
+    def reopen():
+        nonlocal entry
+        entry = "/open/" + secrets.token_urlsafe(32)
+        window(origin+entry, root.parent / "browser")
+
+    if sys.platform == "win32" and not args.headless:
+        from syfu import screens
+        app.include_router(screens.routes(root,reopen,lambda: quit_app(),lifecycle))
+
     @app.middleware("http")
     async def authorize(request: Request, call_next):
         nonlocal entry, last_seen
@@ -67,7 +77,12 @@ def serve(sock, args, root):
             return Response(status_code=403)
         if request.url.path == entry:
             entry = None
-            response = RedirectResponse("/#/dashboard")
+            target = "/#/dashboard/settings?section=screens" if args.screen_settings else "/#/dashboard"
+            if args.screen_context:
+                target = "/#/dashboard/memory?tab=screens"
+            if args.accountability:
+                target = "/#/dashboard/analytics?tab=accountability"
+            response = RedirectResponse("/#/dashboard/timeline" if args.timeline else target)
             response.set_cookie("syfu", token, httponly=True, samesite="strict")
         elif request.cookies.get("syfu") != token:
             return Response(status_code=403)
@@ -82,7 +97,7 @@ def serve(sock, args, root):
     @app.get("/api/desktop")
     def desktop():
         pending = root / "browser.json"
-        return {"workspace": str(root), "restore": json.loads(pending.read_text("utf-8"))
+        return {"screenControls": sys.platform == "win32" and not args.headless, "workspace": str(root), "restore": json.loads(pending.read_text("utf-8"))
                 if pending.exists() else None}
 
     @app.post("/api/desktop/obsidian")
@@ -145,6 +160,8 @@ def serve(sock, args, root):
 
     @app.post("/api/desktop/quit")
     def quit_app():
+        if lifecycle:
+            lifecycle["stop"]()
         server.should_exit = True
 
     app.mount("/", StaticFiles(directory=BASE / "web", html=True))
@@ -162,7 +179,7 @@ def serve(sock, args, root):
             window(url, root.parent / "browser")
         while not server.should_exit:
             time.sleep(5)
-            if time.monotonic() - last_seen > 300:
+            if time.monotonic() - last_seen > 300 and not (lifecycle and lifecycle["active"]()):
                 server.should_exit = True
 
     threading.Thread(target=open_when_ready, daemon=True).start()
@@ -194,6 +211,10 @@ def main():
     parser.add_argument("--port", type=int, default=48761)
     parser.add_argument("--restore", nargs="?", const="")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--screen-settings", action="store_true")
+    parser.add_argument("--accountability", action="store_true")
+    parser.add_argument("--timeline", action="store_true")
+    parser.add_argument("--screen-context", action="store_true")
     args = parser.parse_args()
     root = args.home.expanduser().resolve()
     with socket.socket() as sock:

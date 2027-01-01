@@ -16,7 +16,7 @@ import '@fontsource/space-grotesk'
 const routes = [
   { path: '/', component: Landing },
   {
-    path: '/dashboard/:section(home|jobs|projects|tasks|agendas|timetable|memory|settings|chat|analytics|suggestions|youtube|google)?',
+    path: '/dashboard/:section(home|jobs|projects|tasks|agendas|timetable|memory|settings|chat|timeline|analytics|suggestions|youtube|google)?',
     component: Dashboard,
   },
 ]

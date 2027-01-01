@@ -2,7 +2,8 @@
 import { appearance, accents } from '../../lib/appearance'
 import VideoPicks from './VideoPicks.vue'
 import DesktopSettings from './DesktopSettings.vue'
-import { desktop } from '../../lib/desktop'
+import ScreenPrivacy from './ScreenPrivacy.vue'
+import { desktop, screenControls } from '../../lib/desktop'
 import { computed, reactive, ref } from 'vue'
 import { preferences, savePreferences } from '../../lib/workspace'
 import { useRoute } from 'vue-router'
@@ -14,6 +15,7 @@ const categories = [
   { id: 'videos', name: 'Videos & interests' },
   ...(desktop ? [
     { id: 'gemini', name: 'Gemini' },
+    ...(screenControls ? [{ id: 'screens', name: 'Screen privacy' }] : []),
     { id: 'backup', name: 'Backup & recovery' },
   ] : []),
 ]
@@ -80,6 +82,7 @@ function save() {
     <span role="status">{{ message }}</span>
   </form>
   <div v-show="section === 'videos'"><VideoPicks settings /></div>
+  <ScreenPrivacy v-if="screenControls && section === 'screens'" />
   <DesktopSettings v-if="desktop" :section="section" />
   </div>
 </template>

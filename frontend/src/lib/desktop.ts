@@ -1,12 +1,14 @@
 import { handle } from './pointsApi'
+export let screenControls = false
 export const desktop = document.documentElement.hasAttribute('data-desktop')
 export const allowed = (k: string) =>
   ['syfu.appearance', 'syfu.widgets', 'syfu.preferences', 'syfu.chat.threads.v1', 'syfu.chat.active.v1', 'syfu.welcome'].includes(k) ||
   k.startsWith('syfu.reminder.')
 export async function boot() {
-  const state = await handle<{ restore: Record<string, string> | null; workspace: string }>(
+  const state = await handle<{ screenControls: boolean; restore: Record<string, string> | null; workspace: string }>(
     await fetch('/api/desktop'),
   )
+  screenControls = !!state.screenControls
   if (state.restore) {
     for (const key of Object.keys(localStorage).filter(allowed)) localStorage.removeItem(key)
     for (const [key, value] of Object.entries(state.restore))
