@@ -24,7 +24,7 @@ const busy = ref(false)
 const error = ref('')
 const index = ref(0)
 const pages = ['Home', 'Tasks', 'Projects', 'Agendas', 'Timetable', 'Chat', 'Suggestions',
-  'Memory', 'Analytics', 'Settings', 'YouTube', ...(desktop ? ['Google'] : [])]
+  'Memory', 'Analytics', 'Settings', 'YouTube', 'Jobs', ...(desktop ? ['Google'] : [])]
 type Result = { label: string; group: string; run: () => void }
 const records = ref<Result[]>([])
 const commands: Result[] = [
@@ -101,7 +101,15 @@ async function save() {
 const minutes = ref(25)
 const rest = ref(false)
 const seconds = ref(1500)
+import { changeJob, localTime } from '../../lib/jobs'
 const end = ref(0)
+watch(end, (next, old) => {
+  if (next) void changeJob('?focus=true', 'POST', {
+    title: rest.value ? 'Break complete' : 'Focus complete · Take a five-minute break',
+    at: localTime(new Date(next)),
+  })
+  else if (old > Date.now()) void changeJob('/focus', 'DELETE')
+})
 const clock = computed(() => String(Math.floor(seconds.value / 60)).padStart(2, '0') +
   ':' + String(seconds.value % 60).padStart(2, '0'))
 function reset() {

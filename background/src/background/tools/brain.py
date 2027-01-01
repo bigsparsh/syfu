@@ -1,5 +1,5 @@
 import os
-import shutil
+from background.protection import checked, save, reorganize
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,50 +16,16 @@ BRAIN_DIR = cache_path / "brain"
 INDEX_FILE = BRAIN_DIR / "index.md"
 
 
-def _resolve_brain_path(file_path: str) -> Path:
-    """Resolves a brain-relative path, jailing it inside BRAIN_DIR.
-
-    Raises:
-        ValueError: If the path escapes the brain directory or targets index.md.
-    """
-    if Path(file_path).anchor or ":" in file_path or ".." in Path(file_path).parts:
-        raise ValueError("Expected a relative brain path")
-    target = (BRAIN_DIR / file_path).resolve()
-    target.relative_to(BRAIN_DIR.resolve())
-    if target == BRAIN_DIR.resolve() / "index.md":
-        raise ValueError(
-            "index.md is managed automatically, use update_index to edit it"
-        )
+def _resolve_brain_path(file_path: str, directory=False) -> Path:
+    name = "brain/" + file_path if file_path else "brain"
+    target = checked(cache_path, name, directory)
+    if target == INDEX_FILE.resolve():
+        raise ValueError("Use the index-specific operation")
     return target
 
 
 def _index_path():
-    if INDEX_FILE.resolve() != BRAIN_DIR.resolve() / "index.md":
-        raise ValueError("Unexpected index link")
-    return INDEX_FILE
-
-
-def _refresh_index_link(old_rel: str, new_rel: str) -> int:
-    """Rewrites index.md links pointing at old_rel to new_rel. Returns lines updated."""
-    if not INDEX_FILE.exists():
-        return 0
-    lines = _index_path().read_text(encoding="utf-8").splitlines(keepends=True)
-    updated = [line.replace(f"({old_rel})", f"({new_rel})") for line in lines]
-    count = sum(1 for before, after in zip(lines, updated) if before != after)
-    if count:
-        _index_path().write_text("".join(updated), encoding="utf-8")
-    return count
-
-
-def _remove_index_entry(rel: str) -> int:
-    """Drops index.md lines linking to rel. Returns lines removed."""
-    if not INDEX_FILE.exists():
-        return 0
-    lines = _index_path().read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if f"({rel})" not in line]
-    if len(kept) != len(lines):
-        _index_path().write_text("".join(kept), encoding="utf-8")
-    return len(lines) - len(kept)
+    return checked(cache_path, "brain/index.md")
 
 
 @tool()
@@ -67,7 +33,6 @@ def get_index() -> str:
     """
     Gets the brain index where each index is an markdown file name which is present in different folders inside the brain dir.
     """
-    print("[tool-invoke][get-index]")
     with open(_index_path(), "r", encoding="utf-8") as f:
         return f.read()
 
@@ -79,9 +44,7 @@ def update_index(data: str) -> str:
     Note: This replaces the previous index and overwrites the date give, so be sure to include the previous data as well as the new one.
     """
 
-    print("[tool-invoke][update-index]")
-    with open(_index_path(), "w", encoding="utf-8") as f:
-        f.write(data)
+    save(cache_path, "brain/index.md", data)
 
 
 @tool()
@@ -93,8 +56,7 @@ def list_brain(folder: str = "") -> str:
     Output:
         str: All all elements inside the brain folder
     """
-    print("[tool-invoke][list-brain]")
-    directory = _resolve_brain_path(folder)
+    directory = _resolve_brain_path(folder, directory=True)
     return "\n".join(sorted(item.name for item in directory.iterdir()))
 
 
@@ -108,9 +70,8 @@ def update_brain_file(file_path: str, data: str):
         data (str): The data that needs to be updated inside the file.
     """
 
-    print("[tool-invoke][update-brain-file]")
-    with open(_resolve_brain_path(file_path), "w", encoding="utf-8") as f:
-        f.write(data)
+    target = _resolve_brain_path(file_path)
+    save(cache_path, target.relative_to(cache_path.resolve()).as_posix(), data)
 
 
 @tool()
@@ -121,7 +82,6 @@ def get_brain_file(file_path: str):
         file_path (str): The path of file inside the brain folder that needs to be read.
     """
 
-    print("[tool-invoke][get-brain-file]")
     with open(_resolve_brain_path(file_path), "r", encoding="utf-8") as f:
         return f.read()
 
@@ -133,8 +93,7 @@ def create_brain_folder(path: str):
     Agrs:
         path (str): Name of the new folder to be created.
     """
-    print("[tool-invoke][create-brain-folder]")
-    folder = _resolve_brain_path(path)
+    folder = _resolve_brain_path(path, directory=True)
     folder.mkdir(parents=True, exist_ok=True)
 
 
@@ -153,9 +112,8 @@ def create_brain_file(
         header (str): Header of the markdown file that describes the information that is to be stored in here.
     """
 
-    print("[tool-invoke][create-brain-file]")
-    with open(_resolve_brain_path(path), "x", encoding="utf-8") as f:
-        f.write(header)
+    target = _resolve_brain_path(path)
+    save(cache_path, target.relative_to(cache_path.resolve()).as_posix(), header, create=True)
 
 
 @tool()
@@ -172,7 +130,6 @@ def move_brain_file(source: str, destination: str) -> str:
         str: Confirmation of the move and the index update.
     """
 
-    print("[tool-invoke][move-brain-file]")
     try:
         src = _resolve_brain_path(source)
         dst = _resolve_brain_path(destination)
@@ -184,10 +141,9 @@ def move_brain_file(source: str, destination: str) -> str:
         return f"Error: destination '{destination}' already exists, delete or rename it first"
     if not dst.parent.is_dir():
         return f"Error: destination folder '{dst.parent.name}' does not exist, create it first with create_brain_folder"
-    shutil.move(str(src), str(dst))
     old_rel = src.relative_to(BRAIN_DIR.resolve()).as_posix()
     new_rel = dst.relative_to(BRAIN_DIR.resolve()).as_posix()
-    touched = _refresh_index_link(old_rel, new_rel)
+    touched = reorganize(cache_path, "brain/" + old_rel, "brain/" + new_rel)
     return f"Moved '{old_rel}' to '{new_rel}' and updated {touched} index link(s)"
 
 
@@ -202,7 +158,6 @@ def delete_brain_file(file_path: str) -> str:
         str: Confirmation of the deletion and the index update.
     """
 
-    print("[tool-invoke][delete-brain-file]")
     try:
         target = _resolve_brain_path(file_path)
     except ValueError as err:
@@ -211,9 +166,8 @@ def delete_brain_file(file_path: str) -> str:
         return f"Error: file '{file_path}' does not exist inside the brain folder"
     if not target.is_file():
         return f"Error: '{file_path}' is a folder, only files can be deleted"
-    target.unlink()
     rel = target.relative_to(BRAIN_DIR.resolve()).as_posix()
-    removed = _remove_index_entry(rel)
+    removed = reorganize(cache_path, "brain/" + rel)
     return f"Deleted '{rel}' and removed {removed} index link(s)"
 
 

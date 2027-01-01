@@ -78,6 +78,7 @@
                 </option>
               </select></label
             >
+            <p>Assigned slots notify you at the start and end. Manage alerts in Jobs.</p>
             <label>From<input type="time" required v-model="draft.timeFrom" /></label>
             <label>To<input type="time" required v-model="draft.timeTo" /></label>
             <div class="max-h-36 overflow-auto">
@@ -107,6 +108,7 @@
 import ItemMenu from './ItemMenu.vue'
 import { vActions } from './itemActions'
 import { useRoute } from 'vue-router'
+import { refreshJobs } from '../../lib/jobs'
 import { useWorkspace } from '../../lib/workspace'
 import ActionForm from './ActionForm.vue'
 import QuarterView from './QuarterView.vue'
@@ -271,6 +273,7 @@ async function load() {
     timetables.value = [...days].sort(
       (a, b) => new Date(b.dayStartTime).getTime() - new Date(a.dayStartTime).getTime(),
     )
+    void refreshJobs()
     slots.value = [...timeSlots].sort(
       (a, b) => minutesFromTime(a.timeFrom) - minutesFromTime(b.timeFrom),
     )

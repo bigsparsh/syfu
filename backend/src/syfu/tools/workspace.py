@@ -33,7 +33,7 @@ def workspace_info(section: str, prompt_id: str, query: str = "", key: str = "",
                    day: str = "", start: str = "09:00", end: str = "17:00",
                    offset: int = 0) -> str:
     """Read a section. notes, research (key=project UUID), picks, saved, ratings support query.
-    Also display (theme, work hours and layout), memory_status, video_settings, model_status, alerts, week, quarter_board, quarter_plan,
+    Also display (theme, work hours and layout), memory_status, video_settings, model_status, alerts, jobs (local reminder queue), week, quarter_board, quarter_plan,
     day_plan, video_plan (key=video ID). Plans are previews. Use YYYY-MM-DD, local HH:MM.
     Repeat with next_offset to read more. Use actions for reviewed commands and their fields.
     """
@@ -50,7 +50,7 @@ def workspace_info(section: str, prompt_id: str, query: str = "", key: str = "",
         elif section in ("notes", "memory_status"):
             status = memory.browse()
             notes = status.pop("notes")
-            data = notes if section == "notes" else status
+            data = [n for n in notes if n["mode"] != "excluded"] if section == "notes" else status
         elif section == "research":
             data = automation.research(UUID(key))
         elif section in ("picks", "saved", "video_settings"):
@@ -61,6 +61,9 @@ def workspace_info(section: str, prompt_id: str, query: str = "", key: str = "",
             data = discovery.history()
         elif section == "model_status":
             data = provider.status()
+        elif section == "jobs":
+            from syfu import jobs
+            data = [row for row in jobs.queue() if not row["kind"].startswith("Calendar ")]
         elif section == "alerts":
             data = automation.alerts()
         elif section == "week":
@@ -84,6 +87,7 @@ def workspace_info(section: str, prompt_id: str, query: str = "", key: str = "",
 
 COMMANDS = {
     "display": "all fields from display: mode (dark/light/system), accent (Periwinkle/Mint/Peach/Rose), start, end, compact, collapsed",
+    "schedule_reminder": "title, at (future local YYYY-MM-DDTHH:MM), repeat (once, daily, weekdays or weekly)",
     "create_note": "title, body",
     "replace_note": "key, title, body",
     "delete_note": "key",
@@ -143,6 +147,10 @@ def prepare(command):
             raise ValueError
     if action == "rate_video" and (type(p.get("weight")) is not int or p["weight"] not in (-1, 1)):
         raise ValueError
+    if action == "schedule_reminder":
+        from syfu import jobs
+        reminder = jobs.Job(**p)
+        return lambda: jobs.create(reminder)
     if action == "display":
         from syfu.schemas.chat import Display
         settings = Display.model_validate(p, strict=True)
@@ -181,9 +189,9 @@ def prepare(command):
         if action == "create_note":
             return lambda: memory.create(note)
         key = p["key"]
-        return lambda: memory.update(key, note)
+        return lambda: memory.update(key, note, p["version"])
     if action == "delete_note":
-        return lambda: memory.forget(p["key"])
+        return lambda: memory.forget(p["key"], p["version"])
     if action == "memory_sync":
         if not isinstance(p["enabled"], bool):
             raise ValueError
@@ -255,6 +263,9 @@ def propose_action(action: str, params_json: str, prompt_id: str) -> str:
     """
     try:
         command = Command(action=action, params=json.loads(params_json))
+        if action in ("replace_note", "delete_note"):
+            from syfu.memory import note_version
+            command.params["version"] = note_version(command.params["key"])
         prepare(command)
         token = secrets.token_urlsafe()
         result = json.dumps(dict(**command.model_dump(), token=token), ensure_ascii=False)

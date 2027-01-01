@@ -9,12 +9,13 @@ import time
 import zipfile
 from xml.etree import ElementTree
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import JSONResponse
 from langchain_core.tools import tool
 from pydantic import BaseModel, SecretStr
 
-from syfu import google_sync as sync
+from syfu import google_sync as sync, mail_ocr
+from email.utils import parseaddr
 
 router = APIRouter(prefix="/chat/attachments")
 MAX_BYTES = 8_000_000
@@ -33,6 +34,10 @@ def authorize(account, item_id):
 
 
 def parts(payload):
+    mime = payload.get("mimeType", "").lower()
+    if mime.startswith("image/") and not payload.get("filename"):
+        yield dict(payload, filename="inline." + mime.split("/")[-1])
+        return
     if payload.get("filename"):
         yield payload
         return
@@ -40,11 +45,26 @@ def parts(payload):
         yield from parts(child)
 
 
+def embedded(payload, parser):
+    if payload.get("filename"):
+        return
+    if payload.get("mimeType") == "text/html":
+        encoded = payload.get("body", {}).get("data", "")
+        parser.feed(base64.urlsafe_b64decode(encoded + "==").decode("utf-8", "replace"))
+    for child in payload.get("parts", []):
+        embedded(child, parser)
+
+
 def message(account, item_id):
     uid, row = authorize(account, item_id)
     url = sync.MAIL + "messages/" + sync.esc(item_id)
     data = sync.call(uid, url, params={"format": "full"})
-    attachments = list(parts(data["payload"]))
+    payload = data["payload"]
+    attachments = list(parts(payload))
+    parser = mail_ocr.EmbeddedImages()
+    embedded(payload, parser)
+    attachments.extend(parser.images)
+    payload["_remote"] = parser.remote
     authorize(account, item_id)
     return uid, row, url, attachments, data["payload"]
 
@@ -91,6 +111,19 @@ def office_text(data, ext):
                     yield "\t".join(values)
 
 
+def pdf_lines(pdf, data, password):
+    scanned = 0
+    for index, page in enumerate(pdf.pages[:30]):
+        text = page.extract_text() or ""
+        if not text.strip() and page.get_contents() is not None:
+            if scanned >= 5:
+                yield "[OCR page limit reached]"
+                continue
+            scanned += 1
+            text = mail_ocr.pdf_page(data, password, index)
+        yield text
+
+
 def extract(data, name, password=None):
     ext = name.lower().rsplit(".", 1)[-1]
     if data.startswith(b"%PDF-") or ext == "pdf":
@@ -101,7 +134,9 @@ def extract(data, name, password=None):
                 return None
             if not pdf.decrypt(password):
                 raise HTTPException(403, "Incorrect PDF password. Try again.")
-        lines = (pg.extract_text() or "" for pg in pdf.pages[:30])
+        lines = pdf_lines(pdf, data, password)
+    elif ext in mail_ocr.FORMATS:
+        return mail_ocr.image_text(data)
     elif ext in {"docx", "xlsx"}:
         lines = office_text(data, ext)
     elif ext in {"txt", "csv", "tsv", "log", "md", "json", "html", "htm"}:
@@ -139,6 +174,10 @@ def sender_hint(payload):
             yield from bodies(child)
 
     text = "\n".join(bodies(payload))[:54000]
+    return hint_from_text(text)
+
+
+def hint_from_text(text):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     keyword = re.compile(r"\b(?:pass[ -]?(?:word|code)|pwd|unlock|open (?:the |your )?(?:pdf|attachment))\b", re.I)
     candidates = []
@@ -152,7 +191,35 @@ def sender_hint(payload):
     return max(candidates)[2] if candidates else ""
 
 
-def request_unlock(account, item_id, index, row, name, hint):
+def image_part(part):
+    return (part.get("mimeType", "").startswith("image/") or
+            part["filename"].lower().rsplit(".", 1)[-1] in mail_ocr.FORMATS)
+
+
+def scan_images(uid, url, attachments):
+    images = [p for p in attachments if image_part(p)]
+    results = []
+    skipped = 0
+    for part in images[:8]:
+        try:
+            text = mail_ocr.image_text(download(uid, url, part))
+            if text:
+                results.append(text)
+        except (HTTPException, OSError, ValueError):
+            skipped += 1
+    return dict(text="\n".join(results)[:18000], images=len(images),
+                skipped=skipped + max(0, len(images)-8))
+
+
+@router.post("/images")
+def read_images(account: str = Body(), item_id: str = Body()):
+    uid, _, url, attachments, payload = message(account, item_id)
+    result = scan_images(uid, url, attachments)
+    authorize(account, item_id)
+    return dict(**result, remote=payload["_remote"])
+
+
+def request_unlock(account, item_id, index, row, name, hint, source, remote):
     with _lock:
         prune()
         for key, entry in _pending.items():
@@ -162,7 +229,7 @@ def request_unlock(account, item_id, index, row, name, hint):
             raise HTTPException(429, "Dismiss pending PDF requests first.")
         key = secrets.token_urlsafe(24)
         _pending[key] = dict(source=(account, item_id, index), expires=time.monotonic()+900,
-                             name=name, hint=hint, sender=row.get("sender", ""), subject=row["title"])
+                             name=name, hint=hint, source_label=source, remote=remote, sender=row.get("sender", ""), subject=row["title"])
         return key
 
 
@@ -178,7 +245,8 @@ def pending():
         except HTTPException:
             continue
         result.append(dict(id=key, name=entry["name"], sender=entry["sender"], subject=entry["subject"], hint=entry["hint"],
-                           account=entry["source"][0], item_id=entry["source"][1]))
+                           account=entry["source"][0], item_id=entry["source"][1],
+                           source=entry["source_label"], remote=entry["remote"]))
     return result
 
 
@@ -218,23 +286,44 @@ def unlock(request: Unlock):
 def read_gmail_attachment(account: str, item_id: str, prompt_id: str,
                           index: int = -1, offset: int = 0) -> str:
     """List Gmail files using account email and item_id from search_gmail. Then pass a listed
-    zero-based index to read a relevant PDF, DOCX, XLSX, CSV, HTML or text file. Use next_offset.
+    zero-based index for image OCR (including inline images), PDF, DOCX, XLSX, CSV, HTML or text.
+    Index -2 reads up to eight email images using local OCR. Remote links are skipped. Use next_offset.
     Never request passwords in chat. A locked PDF opens a private desktop prompt.
     """
     try:
         uid, row, url, attachments, payload = message(account, item_id)
+        if index == -2:
+            result = scan_images(uid, url, attachments)
+            authorize(account, item_id)
+            text = result.pop("text")
+            if not 0 <= offset < LIMIT:
+                return "Error: Invalid offset."
+            return json.dumps(dict(**result, remote_skipped=payload["_remote"], text=text[offset:offset+4000],
+                                   next_offset=offset+4000 if offset+4000 < len(text) else None))
         if index == -1:
             return json.dumps({"attachments": [dict(index=i, name=p["filename"][:300],
                 size=p.get("body", {}).get("size")) for i, p in enumerate(attachments[:100])],
-                "count": len(attachments)})
+                "count": len(attachments), "remote_images_skipped": payload["_remote"]})
         if not 0 <= index < len(attachments) or not 0 <= offset < LIMIT:
             return "Error: Invalid attachment index or offset."
         part = attachments[index]
         name = part["filename"]
-        text = extract(download(uid, url, part), name)
+        data = download(uid, url, part)
+        text = mail_ocr.image_text(data) if image_part(part) else extract(data, name)
         authorize(account, item_id)
         if text is None:
-            request_unlock(account, item_id, index, row, name, sender_hint(payload))
+            hint = sender_hint(payload)
+            source = "Email text"
+            if not hint:
+                images = scan_images(uid, url, attachments)
+                hint = hint_from_text(images["text"])
+                source = "Email image · OCR"
+            if not hint and parseaddr(row.get("sender", ""))[1].lower().endswith("@epan.proteantech.in") and re.search(
+                    r"\bpan\b", row["title"], re.I):
+                source = "Protean’s e-PAN guide"
+                hint = "For an individual e-PAN PDF, enter your date of birth as DDMMYYYY (eight digits, no spaces)."
+            authorize(account, item_id)
+            request_unlock(account, item_id, index, row, name, hint, source, payload["_remote"])
             return json.dumps(dict(locked=True, message="Use the private PDF prompt in SYFU. Never type passwords in chat."))
         if not text.strip():
             return "Error: No readable text. This file may require OCR."

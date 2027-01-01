@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { chatContext } from '../../lib/google'
 
-type Pending = { id: string; name: string; sender: string; subject: string; hint?: string; account?: string; item_id?: string }
+type Pending = { id: string; name: string; sender: string; subject: string; hint?: string; source?: string; remote?: number; account?: string; item_id?: string }
 const modal = ref<HTMLDialogElement>()
 const field = ref<HTMLInputElement>()
 const file = ref<Pending>()
@@ -86,9 +86,16 @@ onUnmounted(() => window.removeEventListener('syfu:pdf-request', refresh))
       <p>{{ file.subject }} · {{ file.sender }}</p>
       <template v-if="preview === undefined">
         <section class="rounded-xl bg-white/5 p-3 grid gap-2 text-sm">
-          <strong>From the sender’s email</strong>
+          <strong>{{ file.hint ? file.source || 'From the sender’s email' : 'Password instructions' }}</strong>
+          <p v-if="file.remote && file.source !== 'Email text'" class="text-xs">
+            Remote images were skipped for privacy.
+          </p>
           <p v-if="file.hint" class="whitespace-pre-line max-h-36 overflow-auto">{{ file.hint }}</p>
           <p v-else>No instructions found in the email text. Check images in the original email or ask the sender.</p>
+          <a v-if="file.source === 'Protean’s e-PAN guide'" class="text-accent underline" target="_blank"
+            rel="noopener noreferrer" href="https://www.proteantech.in/articles/how-to-get-e-pan-online-guide-em1932025/">
+            Check Protean’s instructions ↗
+          </a>
           <a v-if="file.account && file.item_id" target="_blank" rel="noopener noreferrer"
             class="text-accent underline" :href="'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(file.account) + '#all/' + encodeURIComponent(file.item_id)">
             Open original in Gmail ↗

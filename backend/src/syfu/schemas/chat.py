@@ -13,6 +13,7 @@ class Display(BaseModel):
     collapsed: bool
 
 
+references = ContextVar("memory_references", default=None)
 display = ContextVar("display", default=None)
 
 
@@ -34,4 +35,5 @@ class ChatResponse(BaseModel):
     """The assistant's reply for a chat thread."""
 
     prompt_id: str = Field(description="Identifier of the chat thread.")
+    sources: list[dict[str, str]] = Field(default_factory=list)
     reply: str = Field(description="The assistant's reply.")

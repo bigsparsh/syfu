@@ -43,7 +43,7 @@ def serve(sock, args, root):
     os.environ["SYFU_HOME"] = str(root)
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     import uvicorn
-    from fastapi import Request
+    from fastapi import HTTPException, Request
     from fastapi.responses import FileResponse, RedirectResponse, Response
     from fastapi.staticfiles import StaticFiles
     from starlette.background import BackgroundTask
@@ -84,6 +84,24 @@ def serve(sock, args, root):
         pending = root / "browser.json"
         return {"workspace": str(root), "restore": json.loads(pending.read_text("utf-8"))
                 if pending.exists() else None}
+
+    @app.post("/api/desktop/memory-folder")
+    def open_memory_folder(note_id: str = ""):
+        from syfu.memory import storage_folder
+
+        folder = storage_folder(note_id).resolve()
+        if not folder.is_relative_to(root) or not folder.is_dir():
+            raise HTTPException(404, "Memory folder is unavailable.")
+        if not args.headless:
+            try:
+                if sys.platform == "win32":
+                    os.startfile(str(folder), "open")
+                else:
+                    command = "open" if sys.platform == "darwin" else "xdg-open"
+                    subprocess.Popen([command, str(folder)])
+            except OSError:
+                raise HTTPException(503, "Could not open the system file manager.") from None
+        return {"folder": folder.relative_to(root).as_posix()}
 
     @app.post("/api/desktop/restored")
     def restored():
@@ -126,6 +144,25 @@ def serve(sock, args, root):
     server.run(sockets=[sock])
 
 
+def activate_window():
+    """Bring an existing Windows desktop session to the foreground."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    ui = ctypes.WinDLL("user32")
+    ui.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+    ui.FindWindowW.restype = wintypes.HWND
+    handle = ui.FindWindowW("Chrome_WidgetWin_1", "SYFU")
+    if not handle:
+        return False
+    hwnd = wintypes.HWND(handle)
+    if ui.IsIconic(hwnd):
+        ui.ShowWindow(hwnd, 9)
+    ui.SetForegroundWindow(hwnd)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, default=user_data_path("SYFU", appauthor=False) / "workspace")
@@ -142,6 +179,8 @@ def main():
         try:
             sock.bind(("127.0.0.1", args.port))
         except OSError:
+            if not args.headless and args.restore is None and args.port == 48761 and activate_window():
+                return
             raise SystemExit("SYFU is already open or the port is in use. Quit it in Settings first.")
         if args.restore is not None:
             source = args.restore or input("Path to trusted SYFU backup ZIP: ").strip().strip('"')

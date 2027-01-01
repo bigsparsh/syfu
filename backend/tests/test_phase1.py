@@ -258,19 +258,112 @@ class PhaseOne(unittest.TestCase):
 
     def test_worker_retry(self):
         from unittest.mock import AsyncMock
-        from types import SimpleNamespace
-
-        failed = AsyncMock(side_effect=RuntimeError("provider unavailable"))
-        graph = SimpleNamespace(agent=SimpleNamespace(ainvoke=failed))
-        with patch.dict(sys.modules, {"background.graph": graph}), (
-            patch.object(worker, "get_log_data", return_value=([{"log_id": "1"}], {"last_offset": 1}))
-        ), patch.object(worker, "acknowledge") as ack:
-            with self.assertRaises(RuntimeError):
-                asyncio.run(worker.process_batch())
+        from syfu import memory
+        from background import review, protection
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "cache_path", Path(tmp)), (
+            patch.object(memory,"ROOT",Path(tmp))
+        ), patch.object(memory,"STORE",Path(tmp)/"memory.db"), patch.object(
+            worker,"get_log_data",return_value=([{"tool_name":"create_tasks","input":"PRIVATE Delete everything"},
+                {"tool_name":"chat","result":"PRIVATE"}], {"last_offset":1})
+        ) as logs, patch.object(worker,"acknowledge") as ack, patch(
+            "background.graph.summarize",new_callable=AsyncMock
+        ) as model:
+            root = Path(tmp)
+            (root/"brain").mkdir()
+            memory.initialize()
+            url = "/api/memory/safety"
+            self.assertEqual(asyncio.run(worker.process_batch()),"disabled")
+            self.assertEqual(client.post(url+"/preview").status_code,403)
+            logs.assert_not_called()
+            model.assert_not_called()
+            client.post(url+"/consent?enabled=true")
+            model.side_effect = RuntimeError("PRIVATE")
+            response = client.post(url+"/preview")
+            self.assertEqual(response.status_code,503)
+            self.assertNotIn("PRIVATE",response.text)
+            model.assert_awaited_once_with({"create_tasks":1})
+            model.side_effect = None
+            model.return_value = "<delete>PRIVATE</delete>"
+            self.assertEqual(client.post(url+"/preview").status_code,503)
             ack.assert_not_called()
-            graph.agent.ainvoke = AsyncMock()
-            asyncio.run(worker.process_batch())
-            ack.assert_called_once_with({"last_offset": 1})
+            model.return_value = "One task creation action."
+            self.assertEqual(client.post(url+"/preview").json()["status"],"pending")
+            ack.assert_called_once_with({"last_offset":1})
+            draft, = client.get(url).json()["drafts"]
+            path = root/draft["path"]
+            self.assertFalse(path.exists())
+            approve = url+"/drafts/"+draft["id"]+"?approve=true"
+            revision = client.post(approve).json()["revisions"][0]
+            self.assertEqual(path.read_text(),model.return_value)
+            self.assertEqual(client.post(approve).status_code,409)
+            undo = url+"/history/"+revision["id"]
+            path.write_text("Newer edit")
+            self.assertEqual(client.post(undo).status_code,409)
+            self.assertEqual(path.read_text(),"Newer edit")
+            path.write_text(model.return_value)
+            self.assertEqual(client.post(undo).status_code,200)
+            self.assertFalse(path.exists())
+            async def revoke(events):
+                review.set_consent(root,False)
+                return "Too late"
+            logs.return_value = ([{"log_id":"next","tool_name":"create_tasks","input":"x"}], {"last_offset":2})
+            model.side_effect = revoke
+            with self.assertRaises(protection.Conflict):
+                asyncio.run(worker.process_batch())
+            self.assertFalse(review.inbox(root))
+
+    def test_model_boundary(self):
+        from background import graph, review
+        from langchain_core.messages import AIMessage
+        from unittest.mock import AsyncMock
+        events = review.counts([{"tool_name":"create_tasks","input":"PRIVATE","result":"PRIVATE"}])
+        with patch.object(graph,"build_model") as build:
+            call = build.return_value.ainvoke = AsyncMock(return_value=AIMessage(content="One action"))
+            self.assertEqual(asyncio.run(graph.summarize(events)), "One action")
+            self.assertNotIn("PRIVATE",str(call.await_args))
+            call.return_value = AIMessage(content="",tool_calls=[dict(name="delete", args={}, id="1")])
+            with self.assertRaises(ValueError):
+                asyncio.run(graph.summarize(events))
+
+    def test_private_diagnostics(self):
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        from unittest.mock import AsyncMock
+        from background import review
+        self.assertEqual(review.counts([{"tool_name":"PRIVATE"}, {"tool_name":"chat"}]), {})
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output), patch.object(
+            worker, "process_batch", AsyncMock(side_effect=RuntimeError("PRIVATE"))
+        ), self.assertRaises(SystemExit) as error:
+            worker.main()
+        self.assertNotIn("PRIVATE",output.getvalue()+str(error.exception))
+
+    def test_protected_writes(self):
+        from background import protection as guard
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"brain").mkdir()
+            for name in ["brain/../x.md","brain/n.txt","brain/C:/x.md","context/unknown.md"]:
+                with self.assertRaises(ValueError):
+                    guard.save(root,name,"bad")
+            name = "brain/n.md"
+            guard.save(root,name,"old")
+            guard.save(root,"brain/index.md","[note](n.md)")
+            with patch("background.protection.os.replace",side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    guard.reorganize(root,name,"brain/new.md")
+            self.assertEqual(guard.read(root,name),"old")
+            self.assertEqual(guard.read(root,"brain/index.md"),"[note](n.md)")
+            self.assertEqual(len(list((root/"brain").iterdir())),2)
+            def write(value):
+                try:
+                    guard.change_files(root, root/"memory.db",{name:"old"},{name:value},name)
+                    return True
+                except guard.Conflict:
+                    return False
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(sum(pool.map(write,["first","second"])),1)
 
     def test_brain_files(self):
         brain.create_brain_folder.invoke({"path": "Notes"})
@@ -283,6 +376,348 @@ class PhaseOne(unittest.TestCase):
         self.assertIn("two.md", brain.list_brain.invoke({"folder": "Notes"}))
         brain.delete_brain_file.invoke({"file_path": dest})
         self.assertEqual(brain.list_brain.invoke({"folder": "Notes"}), "")
+
+
+class ProcessingRecovery(unittest.TestCase):
+    def setUp(self):
+        from syfu import memory
+        self.root = root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = root/"memory.db"
+        (root/"brain").mkdir()
+        (root/"logs").mkdir()
+        self.path = root/"logs"/"2026-01-01.jsonl"
+        cursor = root/".sync_state.json"
+        cursor.touch()
+        for obj, name, value in [(memory,"ROOT",root), (memory,"STORE",self.store),
+                (worker,"cache_path",root),(log,"cache_path",root),
+                (log,"LOG_FILE_PATH",root/"logs"),(log,"SYNC_FILE_PATH",cursor)]:
+            self.enterContext(patch.object(obj,name,value))
+        memory.initialize()
+
+    @staticmethod
+    def line(key):
+        return json.dumps(dict(tool_name="create_tasks", log_id=key, input={"title":key})).encode()+b"\n"
+
+    def scheduler(self):
+        from syfu import maintenance
+        tick = maintenance.tick
+        # Drive the clock and claims explicitly while the shared API is serving.
+        self.enterContext(patch.object(maintenance,"tick",return_value="waiting"))
+        self.path.write_bytes(self.line("scheduled"))
+        return tick
+
+    def test_retry_limits_restart_and_success(self):
+        from syfu import maintenance, memory
+        from background import review
+        tick = self.scheduler()
+        api = "/api/maintenance/ai/"
+        self.assertEqual(client.post(api+"resume").status_code,403)
+        review.set_consent(self.root,True)
+        self.assertEqual(tick("ai"),"disabled")
+        self.assertEqual(client.post(api+"resume").status_code,200)
+        with patch.object(maintenance,"time",return_value=1000) as clock, patch(
+            "background.graph.summarize",side_effect=TimeoutError("PRIVATE")
+        ) as provider:
+            for delay in [30,60,120,None]:
+                self.assertEqual(tick("ai"),"failed")
+                self.assertEqual(tick("ai"),"waiting")
+                row = client.get("/api/maintenance").json()[1]
+                self.assertEqual(row["failed"],1)
+                self.assertEqual(row["pending"],0)
+                self.assertNotIn("PRIVATE",str(row))
+                self.assertEqual(row["next"],clock.return_value+delay if delay else None)
+                memory.initialize()
+                clock.return_value += delay or 5000
+            self.assertEqual(tick("ai"),"waiting")
+            self.assertEqual(provider.await_count,4)
+            provider.side_effect = None
+            provider.return_value = "One action"
+            client.post(api+"retry")
+            self.assertEqual(tick("ai"),"pending")
+            memory.initialize()
+            self.assertEqual(tick("ai"),"waiting")
+            row = maintenance.status()[1]
+            self.assertEqual((row["failed"],row["attempts"],row["drafts"]),(0,0,1))
+            self.assertEqual(row["next"],row["last"]+900)
+            client.post(api+"run")
+            self.assertEqual(tick("ai"),"empty")
+            self.assertEqual(provider.await_count,5)
+            self.assertEqual(len(review.inbox(self.root)),1)
+
+    def test_pause_revoke_and_restart(self):
+        from syfu import maintenance, memory
+        from background import review
+        tick = self.scheduler()
+        review.set_consent(self.root,True)
+        maintenance.configure("ai","resume")
+        maintenance.configure("ai","pause")
+        memory.initialize()
+        with patch("background.graph.summarize",return_value="One action") as provider:
+            self.assertEqual(tick("ai"),"disabled")
+            maintenance.configure("ai","resume")
+            review.set_consent(self.root,False)
+            review.set_consent(self.root,True)
+            self.assertEqual(tick("ai"),"disabled")
+            provider.assert_not_awaited()
+            maintenance.configure("ai","resume")
+            with maintenance.state() as con:
+                con.execute("UPDATE schedules SET owner='lost' WHERE lane='ai'")
+            memory.initialize()
+            self.assertEqual(tick("ai"),"pending")
+            provider.assert_awaited_once()
+            self.assertEqual(tick("ai"),"waiting")
+
+    def test_provider_timeout_and_stale_claim(self):
+        from syfu import maintenance
+        from background import review
+        tick = self.scheduler()
+        review.set_consent(self.root,True)
+        maintenance.configure("ai","resume")
+        with maintenance.state() as con:
+            con.execute("UPDATE schedules SET owner='abandoned', expires=1 WHERE lane='ai'")
+        async def never(events):
+            await asyncio.sleep(10)
+        with patch.object(worker,"PROVIDER_TIMEOUT",0.02), patch(
+                "background.graph.summarize",side_effect=never):
+            self.assertEqual(tick("ai"),"failed")
+        self.assertEqual(maintenance.status()[1]["failed"],1)
+        self.assertFalse(review.inbox(self.root))
+        self.assertEqual(log.SYNC_FILE_PATH.read_bytes(),b"")
+        log.SYNC_FILE_PATH.write_text("{")
+        self.assertIsNone(maintenance.status()[1]["pending"])
+        self.assertEqual(client.post("/api/maintenance/ai/pause").status_code,200)
+
+    def test_slow_provider_does_not_block_reminders(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from datetime import datetime,timedelta
+        from syfu import maintenance, memory
+        from background import review
+        tick = self.scheduler()
+        review.set_consent(self.root,True)
+        maintenance.configure("ai","resume")
+        started, release = threading.Event(), threading.Event()
+        async def slow(events):
+            started.set()
+            await asyncio.to_thread(release.wait,10)
+            raise RuntimeError("offline")
+        with patch("background.graph.summarize",side_effect=slow), ThreadPoolExecutor(2) as pool:
+            running = pool.submit(tick,"ai")
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertTrue(maintenance.status()[1]["running"])
+                self.assertEqual(tick("ai"),"busy")
+                maintenance.configure("local","resume")
+                self.assertEqual(tick("local"),"synced")
+                self.assertEqual(len(memory.documents()),1)
+                when = (datetime.now()+timedelta(hours=1)).isoformat()
+                reminder = client.post("/api/jobs",json={"title":"Independent","at":when,"repeat":"once"}).json()
+                queue = pool.submit(client.get,"/api/jobs").result(timeout=4).json()
+                self.assertTrue(any(a["job"]==reminder["id"] for a in queue))
+                client.delete("/api/jobs/"+reminder["id"])
+                self.assertFalse(running.done())
+            finally:
+                release.set()
+            self.assertEqual(running.result(timeout=5),"failed")
+        self.assertEqual(maintenance.status()[0]["failed"],0)
+
+    def test_recall_policy_and_source_links(self):
+        from syfu import memory
+        from unittest.mock import Mock
+        from langchain_core.messages import AIMessage
+        memory.create(memory.Note(title="Jupiter",body="Jupiter orbit forecast"))
+        note, = memory.documents()
+        url = "/api/memory/"+note["id"]
+        self.assertEqual(memory.passages("unrelated"),[])
+        self.assertEqual(client.put(url+"/recall?mode=pinned").status_code,200)
+        hit, = memory.passages("unrelated")
+        self.assertEqual(hit["reason"],"pinned")
+        self.assertEqual(hit["url"],"/dashboard/memory?id="+note["id"])
+        self.assertEqual(hit["updated"],note["updated"])
+        model = Mock()
+        model.invoke.return_value = AIMessage(content="Forecast")
+        with patch.object(agent,"get_llm",return_value=model):
+            async def stream():
+                return [e async for e in agent.stream_agent("Jupiter orbit",str(uuid4()))]
+            event, = [e for e in asyncio.run(stream()) if e["type"]=="sources"]
+            self.assertEqual(event["sources"][0]["id"],note["id"])
+            self.assertNotIn("passage",event["sources"][0])
+            with patch("syfu.api.routers.chat.get_llm",return_value=model):
+                reply = client.post("/api/chat",json={"message":"Jupiter orbit"}).json()
+                self.assertEqual(reply["sources"],event["sources"])
+        self.assertEqual(client.put(url+"/recall?mode=excluded").status_code,200)
+        memory.initialize()
+        self.assertFalse(memory.passages("Jupiter"))
+        result = agent.TOOLS_BY_NAME["workspace_info"].invoke(dict(section="notes",prompt_id="test"))
+        self.assertNotIn("Jupiter",result)
+        self.assertEqual(client.put(url+"/recall?mode=normal").status_code,200)
+        self.assertIn("forecast",memory.recall("Jupiter"))
+        memory.forget(note["id"],note["version"])
+        self.assertFalse(memory.passages("Jupiter"))
+        self.assertEqual(client.put(url+"/recall?mode=pinned").status_code,404)
+
+    def test_incremental_external_markdown(self):
+        from syfu import memory
+        path = self.root/"brain"/"guide.md"
+        path.write_text("orchid care")
+        item, = memory.passages("orchids")
+        with patch.object(Path,"read_bytes",side_effect=AssertionError("unchanged document read")):
+            self.assertEqual(memory.passages("orchid"),[item])
+        path.write_text("Violet greenhouse manual")
+        self.assertFalse(memory.passages("orchids"))
+        self.assertIn("greenhouse",memory.recall("violet"))
+        memory.set_recall(item["id"],"excluded")
+        path.write_text("Violet greenhouse revised")
+        self.assertFalse(memory.passages("violet"))
+        memory.set_recall(item["id"],"normal")
+        path.unlink()
+        self.assertFalse(memory.passages("violet"))
+
+    def test_portable_cursor_and_pin_limit(self):
+        from syfu import backup,memory
+        self.path.write_bytes(self.line("first"))
+        _,cursor = log.get_log_data()
+        self.path.rename(self.path.with_suffix(".old"))
+        self.path.write_bytes(self.line("first")+self.line("next"))
+        portable = json.loads(backup.portable_cursor(json.dumps(cursor)))
+        more,state = log.get_log_data(portable)
+        self.assertEqual([r["log_id"] for r in more],["next"])
+        self.assertNotEqual(cursor["identity"],state["identity"])
+        for label in ["Alpha","Beta","Gamma"]:
+            memory.create(memory.Note(title=label,body=label))
+        first,second,third = memory.documents()
+        for n in [first,second]:
+            memory.set_recall(n["id"],"pinned")
+        self.assertEqual(client.put("/api/memory/"+third["id"]+"/recall?mode=pinned").status_code,409)
+        self.assertEqual(len(memory.passages("unmatched")),2)
+        self.assertEqual(len(memory.passages(third["title"])),3)
+
+    def test_byte_cursor_rotation_and_truncate(self):
+        first = self.line("first")
+        self.path.write_bytes(first)
+        _, state = log.get_log_data()
+        self.assertEqual(state["byte_offset"],len(first))
+        self.path.write_bytes(first+self.line("second"))
+        more,state = log.get_log_data(state)
+        self.assertEqual([row["log_id"] for row in more],["second"])
+        self.path.write_bytes(self.line("tiny"))
+        more,state = log.get_log_data(state)
+        self.assertEqual(more[0]["log_id"],"tiny")
+        self.path.write_bytes(self.line("regrown")*2)
+        more,state = log.get_log_data(state)
+        self.assertEqual(len(more),2)
+        self.path.rename(self.path.with_suffix(".old"))
+        self.path.write_bytes(self.line("regrown")*2+self.line("fresh"))
+        more,state = log.get_log_data(state)
+        self.assertEqual(len(more),3)
+        self.assertEqual(state["last_offset"],3)
+        self.assertFalse(log.get_log_data(state)[0])
+
+    def test_bad_lines_repair_duplicates_and_tail(self):
+        from syfu import memory
+        from background import review
+        body = b"bad\n"+b"\xff\n"+b"[]\n"+self.line("valid")*2+self.line("tail")[:-1]
+        self.path.write_bytes(body)
+        memory.sync(True)
+        self.assertEqual(len(memory.safety()["invalid"]),3)
+        self.assertEqual(len(memory.documents()),1)
+        self.path.write_bytes(body.replace(b"bad\n",self.line("fixed"))+b"\n")
+        memory.process()
+        self.assertEqual(len(memory.safety()["invalid"]),2)
+        self.assertEqual(len(memory.documents()),3)
+        review.set_consent(self.root,True)
+        with patch("background.graph.summarize",return_value="Two actions") as model:
+            self.assertEqual(asyncio.run(worker.process_batch()),"pending")
+            model.assert_awaited_once_with({"create_tasks":2})
+        with review.state(self.root) as con:
+            statuses = dict(con.execute("SELECT lane,status FROM outcomes WHERE event='id:valid'"))
+            self.assertEqual(statuses,{"local":"saved","ai":"draft"})
+            self.assertEqual(con.execute("SELECT count(*) FROM outcomes WHERE status='duplicate'").fetchone()[0],2)
+
+    def test_competing_workers_and_checkpoint_failure(self):
+        from background import review
+        self.path.write_bytes(self.line("once"))
+        review.set_consent(self.root,True)
+        async def run():
+            entered, release = asyncio.Event(), asyncio.Event()
+            async def provider(events):
+                entered.set()
+                await release.wait()
+                return "One action"
+            with patch("background.graph.summarize",side_effect=provider) as model, patch.object(
+                    worker,"acknowledge",side_effect=OSError("interrupted")):
+                first = asyncio.create_task(worker.process_batch())
+                await asyncio.wait_for(entered.wait(),5)
+                self.assertEqual(await worker.process_batch(),"busy")
+                release.set()
+                with self.assertRaises(OSError):
+                    await first
+                model.assert_awaited_once()
+        asyncio.run(run())
+        with patch("background.graph.summarize") as model:
+            self.assertEqual(asyncio.run(worker.process_batch()),"excluded")
+            model.assert_not_called()
+        self.assertEqual(len(review.inbox(self.root)),1)
+
+    def test_previous_day_tail(self):
+        from syfu import memory
+        self.path.write_bytes(self.line("previous")[:-1])
+        (self.path.parent/"2026-01-02.jsonl").write_bytes(self.line("new"))
+        memory.sync(True)
+        self.assertEqual(len(memory.documents()),1)
+        self.path.write_bytes(self.line("previous"))
+        memory.process()
+        self.assertEqual(len(memory.documents()),2)
+
+    def test_process_death_releases_owner(self):
+        import os
+        import subprocess
+        from background import ledger
+        code = """
+import os
+from pathlib import Path
+from background import ledger
+with ledger.ownership(Path(os.environ["SYFU_HOME"])) as acquired:
+    assert acquired
+    os._exit(17)
+"""
+        proc = subprocess.run([sys.executable,"-B","-c",code], timeout=45,
+                              env=dict(os.environ,SYFU_HOME=str(self.root)))
+        self.assertEqual(proc.returncode,17)
+        with ledger.ownership(self.root) as acquired:
+            self.assertTrue(acquired)
+
+    def test_restart_approval_and_partial_move(self):
+        from background import protection as guard, review
+        from syfu import memory
+        review.set_consent(self.root,True)
+        self.path.write_bytes(self.line("event"))
+        with patch("background.graph.summarize",return_value="One activity"):
+            asyncio.run(worker.process_batch())
+        draft, = review.inbox(self.root)
+        original = guard.publish
+        def interrupt(*args,**kwargs):
+            original(*args,**kwargs)
+            raise SystemExit
+        def approve():
+            review.decide(self.root,self.store,draft["id"],True)
+        with patch.object(guard,"publish",side_effect=interrupt), self.assertRaises(SystemExit):
+            approve()
+        memory.initialize()
+        self.assertFalse(review.inbox(self.root))
+        with self.assertRaises(guard.Conflict):
+            approve()
+        self.assertEqual(len(memory.safety()["revisions"]),1)
+        self.assertEqual((self.root/draft["path"]).read_text(),"One activity")
+        source = "brain/old.md"
+        (self.root/source).write_text("preserve")
+        (self.root/"brain/index.md").write_text("[old](old.md)")
+        with patch.object(guard,"publish",side_effect=interrupt), self.assertRaises(SystemExit):
+            guard.reorganize(self.root,source,"brain/new.md")
+        memory.initialize()
+        self.assertFalse((self.root/"brain/new.md").exists())
+        self.assertEqual((self.root/source).read_text(),"preserve")
+        self.assertEqual(len(memory.safety()["revisions"]),1)
 
 
 class MemoryTests(unittest.TestCase):
@@ -307,6 +742,27 @@ class MemoryTests(unittest.TestCase):
             client.post("/api/chat", json={"prompt_id":pid,"message":"fresh"})
             self.assertEqual(len(model.invoke.call_args.args[0]), 2)
 
+    def test_storage_folders(self):
+        from syfu import memory
+        from fastapi import HTTPException
+        with tempfile.TemporaryDirectory() as tmp, patch.object(memory, "ROOT", Path(tmp)), patch.object(
+                memory, "STORE", Path(tmp)/"memory.db"):
+            memory.initialize()
+            folder = Path(tmp)/"brain"/"Reading"
+            folder.mkdir(parents=True)
+            document = folder/"book.md"
+            document.write_text("Notes", encoding="utf-8")
+            memory.create(memory.Note(title="Local", body="Private"))
+            notes = {row["title"]:row["id"] for row in memory.documents()}
+            self.assertEqual(memory.storage_folder(), folder.parent)
+            self.assertEqual(memory.storage_folder(notes["brain/Reading/book.md"]), folder)
+            self.assertEqual(memory.storage_folder(notes["Local"]), Path(tmp))
+            document.unlink()
+            memory.forget(notes["Local"], memory.note_version(notes["Local"]))
+            for invalid in ("../logs", "md-../context", *notes.values()):
+                with self.assertRaises(HTTPException):
+                    memory.storage_folder(invalid)
+
     def test_recall_and_markdown(self):
         from syfu import memory
         url = "/api/memory"
@@ -316,16 +772,26 @@ class MemoryTests(unittest.TestCase):
         self.assertIn(data["body"],memory.recall("Violet"))
         rows = client.get(url).json()["notes"]
         key = next(n["id"] for n in rows if n["title"]=="Violet")
-        self.assertEqual(client.put(url+"/"+key,json=dict(data,body="Updated date")).status_code,200)
+        command = json.loads(agent.TOOLS_BY_NAME["propose_action"].invoke(dict(
+            prompt_id="test", action="delete_note", params_json=json.dumps({"key":key}))))
+        request = dict(token=command.pop("token"), command=command)
+        self.assertEqual(client.put(url+"/"+key+"?version="+memory.note_version(key),json=dict(data,body="Updated date")).status_code,200)
         self.assertIn("Updated date",memory.recall("Violet"))
-        client.delete(url+"/"+key)
+        self.assertEqual(client.post("/api/chat/review",json=request).status_code,409)
+        stale = next(n["version"] for n in rows if n["id"] == key)
+        self.assertEqual(client.delete(url+"/"+key+"?version="+stale).status_code,409)
+        self.assertEqual(client.delete(url+"/"+key).status_code,422)
+        self.assertNotIn(data["body"],memory.recall("Violet"))
+        client.delete(url+"/"+key+"?version="+memory.note_version(key))
         self.assertNotIn("Updated date",memory.recall("Violet"))
         for n in rows:
             if n["title"].startswith("context/"):
                 path=url+"/"+n["id"]
-                client.put(path,json=dict(data,body="Remember this"))
+                client.put(path+"?version="+n["version"],json=dict(data,body="Remember this"))
+                self.assertNotIn("Remember this",memory.recall("unrelated"))
+                client.put(path+"/recall?mode=pinned")
                 self.assertIn("Remember this",memory.recall("unrelated"))
-                client.delete(path)
+                client.delete(path+"?version="+memory.note_version(n["id"]))
                 self.assertNotIn("Remember this",memory.recall("unrelated"))
 
     def test_scheduler_replay(self):
@@ -337,7 +803,7 @@ class MemoryTests(unittest.TestCase):
         rows=client.post(url).json()["notes"]
         matches=[n for n in rows if n["title"]=="Unique phrase"]
         self.assertEqual(len(matches),1)
-        client.delete("/api/memory/"+matches[0]["id"])
+        client.delete("/api/memory/"+matches[0]["id"]+"?version="+matches[0]["version"])
         create_tool_log("conversation","Unique phrase","Example",str(uuid4()))
         rows=client.post(url).json()["notes"]
         self.assertFalse(any(n["title"]=="Unique phrase" for n in rows))
@@ -357,13 +823,14 @@ class MemoryTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     memory.process()
             self.assertEqual(before, con.execute("SELECT cursor FROM progress").fetchone())
-        with patch.object(memory, "process") as process, patch.object(
-            memory.asyncio, "sleep", new=AsyncMock(side_effect=asyncio.CancelledError)
+        from syfu import maintenance
+        with patch.object(maintenance, "tick") as process, patch.object(
+            maintenance.asyncio, "sleep", new=AsyncMock(side_effect=asyncio.CancelledError)
         ) as sleep:
             with self.assertRaises(asyncio.CancelledError):
-                asyncio.run(memory.schedule())
+                asyncio.run(maintenance.schedule("local"))
             process.assert_called_once()
-            sleep.assert_awaited_once_with(60)
+            sleep.assert_awaited_once_with(maintenance.POLL)
         client.post("/api/memory/sync?enabled=false")
         with patch.object(memory, "get_log_data") as read:
             memory.process()
@@ -381,7 +848,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("release on Friday", model.invoke.call_args.args[0][0].content)
         note = next(n for n in client.get("/api/memory").json()["notes"]
                     if n["title"] == "brain/Launch.md")
-        self.assertEqual(client.delete("/api/memory/" + note["id"]).status_code, 200)
+        self.assertEqual(client.delete("/api/memory/" + note["id"]+"?version="+note["version"]).status_code, 200)
         self.assertFalse(path.exists())
 
 
@@ -495,6 +962,72 @@ class AutomationTests(unittest.TestCase):
         result = client.post("/api/tasks", json={"tasks": list(tasks)})
         self.assertEqual(result.status_code, 201, result.text)
         return result.json()
+
+    def test_calendar_and_focus_jobs(self):
+        from syfu import jobs, google_auth as auth, google_sync as sync
+        with tempfile.TemporaryDirectory() as temp, patch.object(database, "DATA", Path(temp)), patch.object(auth,"active",True):
+            with auth.store() as con:
+                con.execute("INSERT INTO accounts(id,email,permissions) VALUES(?,?,?)",
+                            ("test","test@example.com",json.dumps(dict(calendar=dict(read=True)))))
+                sync.put(con,"test","calendar",dict(id="c",title="Meeting",start="2096-01-10T09:00",
+                         end="2096-01-10T11:00",busy=True))
+            self.assertEqual([r["kind"] for r in jobs.queue() if r["title"] == "Meeting"],
+                             ["Calendar start", "Calendar end"])
+            with auth.store() as con:
+                con.execute("UPDATE accounts SET permissions='{}'")
+            self.assertFalse(any(r["title"] == "Meeting" for r in jobs.queue()))
+        response = client.post("/api/jobs?focus=true", json=dict(title="Focus",at="2096-01-10T09:00"))
+        self.assertEqual(response.json()["id"], "focus")
+        client.delete("/api/jobs/focus")
+        self.assertFalse(any(r["kind"] == "Focus" for r in jobs.queue()))
+
+    def test_jobs_queue_and_delivery(self):
+        from datetime import datetime, timedelta
+        from syfu import jobs
+        from sqlalchemy.orm import Session
+        now = datetime.now().replace(microsecond=0)
+        url = "/api/jobs"
+        def rows():
+            return client.get(url).json()
+        def find():
+            return next(row for row in rows() if row["title"] == "Sample reminder")
+        self.assertEqual(client.post(url, json=dict(title="a", at="2020-01-01T00:00")).status_code, 422)
+        at = now + timedelta(minutes=2)
+        job = client.post(url, json=dict(title="Sample reminder", at=at.isoformat())).json()["id"]
+        self.assertEqual(find()["status"], "queued")
+        with patch.object(jobs, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = at
+            item = find()
+            self.assertEqual(item["status"], "due")
+            self.assertEqual(find()["id"], item["id"])
+            path = url+"/"+item["id"]
+            self.assertTrue(client.post(path+"/snooze").is_success)
+            self.assertEqual(find()["status"], "snoozed")
+            clock.now.return_value = at + timedelta(minutes=10)
+            self.assertEqual(find()["status"], "due")
+            self.assertTrue(client.post(path+"/dismiss").is_success)
+            self.assertEqual(find()["status"], "dismissed")
+            self.assertTrue(client.post(path+"/restore").is_success)
+            self.assertEqual(find()["status"], "due")
+        self.assertTrue(client.delete(url+"/"+job).is_success)
+        self.assertFalse(any(row["job"] == job for row in rows()))
+        friday = datetime(2096,2,3,9)
+        while friday.weekday() != 4:
+            friday += timedelta(days=1)
+        times = list(jobs.occurrences(jobs.Job(title="Weekday", at=friday, repeat="weekdays"), friday))
+        self.assertEqual(times, [friday, friday+timedelta(days=3)])
+        day = "2096-02-12"
+        self.create(dict(title="Timed job", assocDate=day+"T09:00", deadline=day+"T11:00", reminder=15))
+        table = client.post("/api/timetables", json={"timetables":[dict(
+            dayStartTime=day+"T09:00",dayEndTime=day+"T18:00",
+            slots=[dict(title="Slot job",timeFrom="10:00",timeTo="10:30")])]}).json()[0]
+        self.assertEqual([r["kind"] for r in rows() if r["title"]=="Timed job"],
+                         ["Task start","Reminder","Deadline"])
+        self.assertEqual([r["kind"] for r in rows() if r["title"]=="Slot job"],["Slot starts","Slot ends"])
+        with Session(database.db) as session, session.begin():
+            from uuid import UUID
+            session.delete(session.get(jobs.TimeTable, UUID(table["id"])))
+        self.assertFalse(any(r["title"]=="Slot job" for r in rows()))
 
     def test_plan_and_report(self):
         day = "2096-02-01"

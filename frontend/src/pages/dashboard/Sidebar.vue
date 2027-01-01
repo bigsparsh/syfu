@@ -104,6 +104,7 @@ const groups: { title: string; items: NavItem[] }[] = [
     { id: 'projects', label: 'Projects', icon: 'projects' },
     { id: 'agendas', label: 'Agendas', icon: 'target' },
     { id: 'timetable', label: 'Timetable', icon: 'timetable' },
+    { id: 'jobs', label: 'Jobs', icon: 'bell' },
   ] },
   { title: 'Assistant', items: [
     { id: 'chat', label: 'Chat', icon: 'chat' },

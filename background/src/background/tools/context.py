@@ -3,6 +3,7 @@ from pathlib import Path
 from langchain_core.tools import tool
 from platformdirs import user_cache_path
 
+from background.protection import save, checked
 from background.utils.cache import ensure_cache_structure
 
 ensure_cache_structure()
@@ -18,9 +19,7 @@ def update_long_term_context(data: str):
     Args:
         data (str): New modified data that is to be overwritten on long-term.md
     """
-    print("[tool-invoke][update-long-term-context]")
-    with open(CONTEXT_DIR / "long-term-context.md", "w", encoding="utf-8") as f:
-        f.write(data)
+    save(cache_path, "context/long-term-context.md", data)
 
 @tool()
 def update_short_term_context(data: str):
@@ -31,9 +30,7 @@ def update_short_term_context(data: str):
         data (str): New modified data that is to be overwritten on short-term.md
     """
 
-    print("[tool-invoke][update-short-term-context]")
-    with open(CONTEXT_DIR / "short-term-context.md", "w", encoding="utf-8") as f:
-        f.write(data)
+    save(cache_path, "context/short-term-context.md", data)
 
 @tool()
 def get_short_term_context():
@@ -43,8 +40,7 @@ def get_short_term_context():
         str : Contents of the short-term.md file containing info about the short term tasks and activities.
     """
 
-    print("[tool-invoke][get-short-term-context]")
-    with open(CONTEXT_DIR / "short-term-context.md", "r", encoding="utf-8") as f:
+    with open(checked(cache_path, "context/short-term-context.md"), "r", encoding="utf-8") as f:
         return f.read()
 
 
@@ -57,6 +53,5 @@ def get_long_term_context():
         str : Contents of the long-term.md file containing info about the long term tasks and activities.
     """
 
-    print("[tool-invoke][get-long-term-context]")
-    with open(CONTEXT_DIR / "long-term-context.md", "r", encoding="utf-8") as f:
+    with open(checked(cache_path, "context/long-term-context.md"), "r", encoding="utf-8") as f:
         return f.read()

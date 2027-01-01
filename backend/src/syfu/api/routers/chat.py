@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from syfu.agents.agent import forget_thread, get_llm, new_prompt_id, run_agent, stream_agent
-from syfu.schemas.chat import ChatRequest, ChatResponse, display
+from syfu.schemas.chat import ChatRequest, ChatResponse, display, references
 
 chat_router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -40,12 +40,15 @@ async def chat(payload: ChatRequest):
     """
     prompt_id = _resolve_prompt_id(payload.prompt_id)
     require_model()
+    sources = []
+    source_token = references.set(sources)
     token = display.set(payload.display)
     try:
         reply = await run_agent(payload.message, prompt_id)
     finally:
+        references.reset(source_token)
         display.reset(token)
-    return ChatResponse(prompt_id=prompt_id, reply=reply)
+    return ChatResponse(prompt_id=prompt_id, reply=reply, sources=sources)
 
 
 @chat_router.post("/stream")

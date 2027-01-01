@@ -63,6 +63,14 @@ def export(root, destination, browser):
             raise ValueError("Workspace exceeds 2 GiB")
 
 
+def portable_cursor(raw):
+    # Restored files have new device/inode IDs. Preserve the verified byte
+    # boundary and line count, then bind to the new file on its first read.
+    value = json.loads(raw)
+    value.pop("identity", None)
+    return json.dumps(value)
+
+
 def restore(root, source):
     root.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root.parent) as temp:
@@ -88,6 +96,14 @@ def restore(root, source):
         for name in DATABASES:
             if name == "main.db" or (stage / name).exists():
                 validate_database(stage / name)
+        sync = stage / ".sync_state.json"
+        if sync.exists() and sync.stat().st_size:
+            sync.write_text(portable_cursor(sync.read_text(encoding="utf-8")), encoding="utf-8")
+        if (stage / "memory.db").exists():
+            with closing(sqlite3.connect(stage / "memory.db")) as con, con:
+                if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress'").fetchone():
+                    for key, raw in con.execute("SELECT id,cursor FROM progress").fetchall():
+                        con.execute("UPDATE progress SET cursor=? WHERE id=?", (portable_cursor(raw),key))
         browser = json.loads((stage / "browser.json").read_text("utf-8"))
         if not isinstance(browser, dict) or not all(isinstance(v, str) for v in browser.values()):
             raise ValueError("Invalid preferences")

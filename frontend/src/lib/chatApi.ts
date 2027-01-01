@@ -21,7 +21,16 @@ export interface ToolEvent {
   truncated?: boolean
 }
 
+export interface MemorySource {
+  id: string
+  title: string
+  updated: string
+  reason: 'pinned' | 'matched'
+  url: string
+}
+
 export interface ChatHandlers {
+  onSources?: (sources: MemorySource[]) => void
   onTool?: (event: ToolEvent) => void
   onMeta?: (promptId: string) => void
   onToken?: (text: string) => void
@@ -31,7 +40,8 @@ export interface ChatHandlers {
 }
 
 interface ChatEvent {
-  type: 'meta' | 'token' | 'status' | 'done' | 'error'
+  sources?: MemorySource[]
+  type: 'sources' | 'meta' | 'token' | 'status' | 'done' | 'error'
   prompt_id?: string
   text?: string
   message?: string
@@ -42,6 +52,9 @@ const ENDPOINT = '/api/chat/stream'
 
 function dispatch(event: ChatEvent | ToolEvent, handlers: ChatHandlers) {
   switch (event.type) {
+    case 'sources':
+      handlers.onSources?.(event.sources ?? [])
+      break
     case 'tool':
       handlers.onTool?.(event)
       break

@@ -104,6 +104,13 @@
           ]"
         >
           <div class="flex gap-2 items-start"><div class="min-w-0 flex-1"><MarkdownBody :content="m.text" />
+          <details v-if="m.sources?.length" class="mt-2 text-xs">
+            <summary class="cursor-pointer text-accent">Memory references ({{ m.sources.length }})</summary>
+            <RouterLink v-for="item in m.sources" :key="item.id" :to="item.url"
+              class="block mt-2 underline">
+              {{ item.title }} · {{ item.reason }} · {{ new Date(item.updated).toLocaleString() }}
+            </RouterLink>
+          </details>
           <ChatQuestions
             v-for="call in m.calls?.filter(c => c.questionState && m.id === messages[messages.length - 1]?.id)"
             :key="call.id" :call="call" :disabled="sending"
@@ -321,7 +328,7 @@ import MarkdownBody from '../../components/MarkdownBody.vue'
 import { invalidate } from '../../lib/workspace'
 import ChatQuestions from './ChatQuestions.vue'
 import ChatReview from './ChatReview.vue'
-import { streamChat, type ToolEvent } from '../../lib/chatApi'
+import { streamChat, type ToolEvent, type MemorySource } from '../../lib/chatApi'
 
 const emit = defineEmits<{ unread: [value: boolean] }>()
 const wideScreen = matchMedia('(min-width: 80rem)')
@@ -341,6 +348,7 @@ function pretty(value?: string) {
   }
 }
 interface Message {
+  sources?: MemorySource[]
   calls?: ToolEvent[]
   id: number
   from: 'me' | 'ai'
@@ -758,6 +766,7 @@ async function send(answer?: string) {
       onMeta: (pid) => {
         thread.promptId = pid
       },
+      onSources: (sources) => { reply.sources = sources },
       onTool: (event) => {
         if (event.name === 'read_gmail_attachment' && event.phase === 'done') {
           window.dispatchEvent(new Event('syfu:pdf-request'))

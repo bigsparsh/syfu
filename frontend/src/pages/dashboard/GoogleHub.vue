@@ -181,7 +181,22 @@ function sync() {
     note.value = 'Sync finished.'
   })
 }
+const ocr = ref<{ text: string; images: number; skipped: number; remote: number }>()
+function scanMail() {
+  const row = chosen.value
+  if (!row) return
+  void run(async () => {
+    const response = await fetch('/api/chat/attachments/images', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account: row.account.email, item_id: row.id }),
+    })
+    const data = await response.json()
+    if (!response.ok) throw Error(data.detail || 'Image reading unavailable.')
+    if (chosen.value === row) ocr.value = data
+  })
+}
 function choose(row: Row) {
+  ocr.value = undefined
   proposed.value = undefined
   adding.value = false
   creating.value = false
@@ -592,8 +607,15 @@ const conflict = computed(
                 >Join Meet ↗</a
               >
               <div class="whitespace-pre-wrap max-h-64 overflow-auto">{{ content }}</div>
+              <section v-if="service === 'gmail' && ocr" class="grid gap-2 text-sm" role="status">
+                <strong>Image text · Local OCR</strong>
+                <p class="whitespace-pre-wrap max-h-64 overflow-auto">{{ ocr.text || 'No readable image text found.' }}</p>
+                <p v-if="ocr.skipped">{{ ocr.skipped }} embedded images skipped.</p>
+                <p v-if="ocr.remote">Skipped {{ ocr.remote }} remote images for privacy.</p>
+              </section>
               <div class="flex flex-wrap gap-2">
                 <ItemMenu label="Google item">
+                  <button v-if="service === 'gmail' && flags?.content && flags.chat && flags.ai" class="act" @click="scanMail">Read images</button>
                   <button v-if="flags?.ai" class="act" @click="analyze()">Analyze with Gemini</button>
                   <button v-if="flags?.ai" class="act" @click="ask">Use in chat</button>
                   <button

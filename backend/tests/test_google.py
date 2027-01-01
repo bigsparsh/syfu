@@ -345,6 +345,36 @@ class GoogleTests(unittest.TestCase):
         with patch.object(auth, "active", False):
             self.assertTrue(search_google_workspace.invoke(dict(args, query="")).startswith("Error"))
 
+    def test_mail_image_ocr(self):
+        from syfu.tools import attachments as files
+        self.app.include_router(files.router, prefix="/api")
+        self.seed("gmail")
+        self.flags["gmail"].update(chat=True, content=True)
+        self.client.put(self.path + "/preferences", json=dict(permissions=self.flags))
+        html = b'<img src="https://example.com/pixel"><img src="data:image/png;base64,Yw==">'
+        payload = dict(parts=[
+            dict(mimeType="image/png", body=dict(attachmentId="inline")),
+            dict(mimeType="image/jpeg", filename="test.jpg", body=dict(data="Yg==")),
+            dict(mimeType="text/html", body=dict(data=base64.urlsafe_b64encode(html).decode())),
+        ])
+        def fetch(uid, url, **kw):
+            if url.endswith("/attachments/inline"):
+                return dict(data="YQ==")
+            self.assertEqual(url, sync.MAIL+"messages/abc")
+            return dict(payload=payload)
+        args = dict(account="one@example.com", item_id="abc")
+        with patch.object(sync, "call", side_effect=fetch), patch.object(
+                files.mail_ocr, "image_text", side_effect=lambda data: data.decode()) as ocr:
+            result = self.client.post("/api/chat/attachments/images", json=args).json()
+            self.assertEqual(result, dict(text="a\nb\nc", images=3, skipped=0, remote=1))
+            self.assertEqual(ocr.call_count, 3)
+            tool = files.read_gmail_attachment
+            self.assertEqual(json.loads(tool.invoke(dict(**args, prompt_id="demo", index=1)))["text"], "b")
+            self.assertEqual(json.loads(tool.invoke(dict(**args, prompt_id="demo", index=-2)))["remote_skipped"], 1)
+            self.flags["gmail"]["content"] = False
+            self.client.put(self.path + "/preferences", json=dict(permissions=self.flags))
+            self.assertEqual(self.client.post("/api/chat/attachments/images", json=args).status_code, 403)
+
     def test_attachment_privacy_and_unlock(self):
         import io
         from pypdf import PdfWriter

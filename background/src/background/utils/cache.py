@@ -15,6 +15,8 @@ def ensure_cache_structure() -> None:
     ]
 
     for d in directories:
+        if d.is_symlink() or d.is_junction() or d.resolve() != cache_root.resolve() / d.name:
+            raise ValueError("Linked workspace directory")
         d.mkdir(parents=True, exist_ok=True)
 
     files = [
@@ -25,5 +27,7 @@ def ensure_cache_structure() -> None:
     ]
 
     for f in files:
+        if f.is_symlink():
+            raise ValueError("Linked workspace file")
         if not f.exists():
             f.touch()

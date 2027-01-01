@@ -78,6 +78,19 @@ def smoke(app, temp):
             assert page.request.get(origin+"/api/health").ok
             assert page.request.get(origin+"/api/provider").ok
             assert page.request.post(origin+"/api/desktop/quit",headers={"Origin":"https://invalid.test"}).status == 403
+            folders = origin + "/api/desktop/memory-folder"
+            assert page.request.post(folders, headers={"Origin":"https://invalid.test"}).status == 403
+            assert page.request.post(folders, params={"note_id":"../logs"}).status == 404
+            page.get_by_role("button", name="Memory", exact=True).click()
+            with page.expect_response("**/api/desktop/memory-folder*") as opened:
+                page.get_by_role("button", name="Open memory folder").click()
+            assert opened.value.json() == {"folder":"brain"}
+            page.get_by_text("context/short-term-context.md", exact=False).first.click()
+            page.get_by_role("button", name="Memory actions").click()
+            with page.expect_response("**/api/desktop/memory-folder*") as opened:
+                page.get_by_role("menuitem", name="Open containing folder").click()
+            assert opened.value.json() == {"folder":"context"}
+            page.get_by_role("button", name="Settings", exact=True).click()
             page.get_by_role("link", name="Gemini", exact=True).click()
             page.get_by_label("Model override").fill("test-model")
             page.get_by_text("Save provider").click()
@@ -94,6 +107,7 @@ def smoke(app, temp):
             page.unroute("**/api/google")
             services=["gmail","calendar","tasks","photos","drive","docs","sheets","slides"]
             flags={s:dict(read=True,write=s!="photos",ai=True,memory=False) for s in services}
+            flags["gmail"].update(chat=True, content=True)
             actions=[]
             def google_mock(route):
                 path=urlsplit(route.request.url).path
@@ -142,6 +156,12 @@ def smoke(app, temp):
             page.get_by_role("button", name="Back to inbox").click()
             page.get_by_text("Trial message",exact=True).click()
             page.get_by_role("button",name="Google item actions").click()
+            page.route("**/api/chat/attachments/images", lambda route: route.fulfill(
+                json=dict(text="Printed instructions", images=1, skipped=0, remote=2)))
+            page.get_by_role("menuitem",name="Read images").click()
+            expect(page.get_by_text("Printed instructions")).to_be_visible()
+            expect(page.get_by_text("Skipped 2 remote images for privacy.")).to_be_visible()
+            page.get_by_role("button",name="Google item actions").click()
             page.get_by_role("menuitem",name="Draft reply").click()
             page.get_by_label("Content",exact=True).fill("Sample only")
             page.get_by_role("button",name="Review change").click()
@@ -155,6 +175,8 @@ def smoke(app, temp):
                 expect(page.get_by_text("Trial message",exact=True)).to_be_visible()
             page.get_by_role("button", name="Accounts & permissions").click()
             page.get_by_role("button", name="demo@example.com").click()
+            expect(page.get_by_label("Gmail content")).to_be_checked()
+            page.get_by_label("Gmail chat").uncheck()
             expect(page.get_by_label("Gmail content")).to_be_disabled()
             page.get_by_label("Gmail chat").check()
             expect(page.get_by_label("Gmail content")).to_be_enabled()

@@ -215,15 +215,15 @@
           </select></label
         >
         <label class="grid text-xs gap-1"
-          >Reminder<select
+          >Reminder · deadlines always notify<select
             aria-label="Reminder"
             class="bg-neutral-900 p-2"
             :disabled="!draft.deadline"
             v-model="draft.reminder"
           >
-            <option :value="null">Off</option>
-            <option v-for="n in [0, 5, 15, 30, 60, 1440]" :value="n" :key="n">
-              {{ n ? n + ' min before' : 'At deadline' }}
+            <option :value="null">At deadline (automatic)</option>
+            <option v-for="n in [5, 15, 30, 60, 1440]" :value="n" :key="n">
+              {{ n }} min before
             </option>
           </select></label
         >
@@ -383,7 +383,7 @@ function openCreate() {
 
 function openEdit(task: Task) {
   editing.value = task
-  Object.assign(draft, { minutes: task.minutes, recurrence: task.recurrence, reminder: task.reminder })
+  Object.assign(draft, { minutes: task.minutes, recurrence: task.recurrence, reminder: task.reminder || null })
   draft.project = task.project_id ?? ''
   draft.title = task.title
   draft.description = task.description ?? ''

@@ -53,6 +53,7 @@
       <div ref="content" :class="{ compact: preferences.compact }" class="workspace-content flex-1 min-h-0 overflow-y-auto">
         <main v-reveal="route.fullPath" class="content-grid" :data-page="active">
         <HomeView v-if="active === 'home'" />
+        <JobsView v-else-if="active === 'jobs'" />
         <TasksView :key="route.fullPath" v-else-if="active === 'tasks'" class="lg:h-full" />
         <MemoryView :key="route.fullPath" v-else-if="active === 'memory'" />
         <GoogleHub v-else-if="active === 'google'" />
@@ -76,6 +77,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { preferences } from '../lib/workspace'
+import JobsView from './dashboard/JobsView.vue'
 import MemoryView from './dashboard/MemoryView.vue'
 import GoogleHub from './dashboard/GoogleHub.vue'
 import SettingsView from './dashboard/SettingsView.vue'
@@ -121,6 +123,7 @@ const titles: Record<string, string> = {
   memory: 'Memory',
   settings: 'Settings',
   home: 'Home',
+  jobs: 'Jobs',
   tasks: 'Tasks',
   projects: 'Projects',
   timetable: 'Timetable',

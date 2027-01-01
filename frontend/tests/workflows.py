@@ -420,12 +420,28 @@ def workflows(page, base):
     save()
     page.get_by_label("Search memories").fill("Neptune")
     expect(page.get_by_text("Release on Friday", exact=True)).to_be_visible()
+    click("Pin for chat")
+    expect(page.get_by_role("button",name="Unpin",exact=True)).to_be_visible()
+    click("Exclude from chat")
+    expect(page.get_by_role("button",name="Allow in chat",exact=True)).to_be_visible()
+    click("Allow in chat")
     click("Edit memory")
     fill("Content", "Release on Tuesday")
     save()
     expect(page.get_by_text("Release on Tuesday", exact=True)).to_be_visible()
     delete("memory")
     expect(page.get_by_text("No matching memories.")).to_be_visible()
+    page.locator("summary").filter(has_text="Revision history").click()
+    page.get_by_role("button", name="Review · Neptune").first.click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("Restore version")
+    expect(page.get_by_text("Release on Tuesday", exact=True)).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("Clear history")
+    expect(page.get_by_text("Revision history (0)")).to_be_visible()
+    for button in ("Enable AI previews", "Disable AI previews"):
+        page.once("dialog", lambda dialog: dialog.accept())
+        click(button)
     click("Enable summaries")
     click("Sync now")
     click("Pause summaries")
@@ -461,9 +477,13 @@ def workflows(page, base):
     save()
     click("Chat")
     page.unroute("**/api/chat/stream")
+    source = next(n for n in page.request.get(base+"/api/memory").json()["notes"] if n["title"]=="Neptune")
+    link = dict(id=source["id"],title="Neptune",updated=source["updated"],reason="matched",
+                url="/dashboard/memory?id="+source["id"])
     page.route("**/api/chat/stream",lambda route:route.fulfill(
         content_type="application/x-ndjson",
-        body='{"type":"token","text":"Source material"}\n{"type":"done","prompt_id":"test"}\n'))
+        body="\n".join(json.dumps(e) for e in [dict(type="sources",sources=[link]),
+            dict(type="token",text="Source material"),dict(type="done",prompt_id="test")])))
     page.locator("textarea").fill("Research")
     click("Send")
     message = page.get_by_role("log").get_by_text("Source material", exact=True)
@@ -478,6 +498,9 @@ def workflows(page, base):
     dialog.get_by_label("Project",exact=True).select_option(label="Sources")
     fill("Research title","Reference")
     save()
+    page.get_by_text("Memory references (1)",exact=True).click()
+    page.get_by_role("link",name="Neptune · matched").click()
+    expect(page.get_by_text("Release on Tuesday",exact=True)).to_be_visible()
     click("Projects")
     page.get_by_text("Reference",exact=True).click()
     expect(page.get_by_text("Source material",exact=True)).to_be_visible()
@@ -507,6 +530,66 @@ def workspace_features(page, base):
     dialog.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Idea saved in Memory")).to_be_visible()
     click("Dismiss notice")
+    click("Jobs")
+    jobs = page.locator(".jobs")
+    local = jobs.get_by_role("article", name="Local summaries")
+    ai = jobs.get_by_role("article", name="AI previews")
+    expect(ai.get_by_text("Consent required")).to_be_visible()
+    local.get_by_role("button", name="Resume").click()
+    expect(local.get_by_text("Scheduled", exact=True)).to_be_visible()
+    local.get_by_role("button", name="Run now").click()
+    expect(local.get_by_text("Queued", exact=True)).to_be_visible()
+    local.get_by_role("button", name="Pause").click()
+    expect(local.get_by_text("Paused", exact=True)).to_be_visible()
+    from background.utils import log
+    from syfu.utils.file_handling import create_tool_log
+    with patch("background.graph.summarize", side_effect=TimeoutError("offline")) as provider:
+        # Start at an eligible event in this disposable workspace.
+        create_tool_log("create_tasks","test","ok","preview")
+        latest = sorted(log.LOG_FILE_PATH.glob("*.jsonl"))[-1]
+        log.acknowledge(dict(last_file=latest.name,last_offset=len(latest.read_bytes().splitlines())-1))
+        assert page.request.post(base+"/api/memory/safety/consent?enabled=true").ok
+        expect(ai.get_by_text("Paused", exact=True)).to_be_visible()
+        page.once("dialog",lambda dialog:dialog.accept())
+        ai.get_by_role("button",name="Resume").click()
+        expect(ai.get_by_text("Retry scheduled", exact=True)).to_be_visible()
+        provider.side_effect = None
+        provider.return_value = "One activity"
+        ai.get_by_role("button",name="Retry",exact=True).click()
+        expect(ai.get_by_text("Review drafts (1)",exact=True)).to_be_visible()
+        ai.get_by_role("button",name="Pause").click()
+        expect(ai.get_by_text("Paused",exact=True)).to_be_visible()
+        assert page.request.post(base+"/api/memory/safety/consent?enabled=false").ok
+    jobs.get_by_label("Title",exact=True).fill("Review tomorrow")
+    jobs.get_by_label("Repeat",exact=True).select_option("weekly")
+    click("Add reminder")
+    expect(jobs.get_by_text("Review tomorrow",exact=True)).to_be_visible()
+    jobs.get_by_label("Filter alerts").fill("Review tomorrow")
+    jobs.get_by_role("button", name="Skip alert").click()
+    jobs.get_by_role("button", name="Dismissed",exact=False).click()
+    expect(jobs.get_by_text("Review tomorrow",exact=True)).to_be_visible()
+    jobs.get_by_role("button", name="Restore",exact=True).click()
+    jobs.get_by_role("button", name="Upcoming",exact=False).click()
+    page.once("dialog", lambda dialog:dialog.accept())
+    jobs.get_by_role("button", name="Delete reminder").click()
+    expect(jobs.get_by_text("Review tomorrow",exact=True)).to_have_count(0)
+    from datetime import datetime, timedelta
+    when = (datetime.now()+timedelta(seconds=9)).isoformat()
+    reminder = page.request.post(base+"/api/jobs",data=dict(title="Live alarm", at=when)).json()
+    page.add_init_script("""window.popups = []; window.Notification = class {
+        static permission = 'granted'
+        static async requestPermission() {return 'granted'}
+        constructor(title, data) {window.popups.push(data.body)}
+    }""")
+    page.reload()
+    expect(page.locator("h1").first).to_have_text("Jobs")
+    click("Enable desktop alerts")
+    click("Tasks")
+    expect(page.get_by_text("Custom · Live alarm",exact=False)).to_be_visible(timeout=15000)
+    page.locator('[aria-label="Due reminders"] .line').filter(has_text="Live alarm").get_by_text("Snooze 10 min").click()
+    expect(page.get_by_text("Custom · Live alarm",exact=False)).to_have_count(0)
+    assert page.evaluate("window.popups.filter(body => body.includes('Live alarm')).length") == 1
+    page.request.delete(base+"/api/jobs/"+reminder["id"])
     click("Notifications")
     expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
     click("Close")
@@ -562,7 +645,7 @@ def check_widths(page, base):
     failures = []
     for width in [320,390,1024,1366]:
         page.set_viewport_size({"width":width,"height":800})
-        for name in "home tasks agendas projects timetable chat memory settings suggestions analytics youtube".split():
+        for name in "home tasks agendas projects timetable jobs chat memory settings suggestions analytics youtube".split():
             page.goto(base + "/#/dashboard/" + name)
             expect(page.locator("h1").first).to_have_text(name, ignore_case=True)
             page.wait_for_timeout(300)
