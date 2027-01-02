@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from syfu.screen_ocr import regions, signals
+from syfu.screen_ocr import regions, signals, interface
 from syfu.screen_archive import RESERVE, atomic, private_directory
 
 # Closed vocabulary prevents names, embedded instructions and copied text entering notes.
@@ -32,14 +32,21 @@ use Unclear and unknown. Return only the required JSON."""
 
 def summarize(data,allowed):
     panes = []
+    raw = []
     for text in regions(data,allowed):
+        raw.append(text)
         lines = [line[:180] for line in text.splitlines() if not PRIVATE.search(line)]
         panes.append("\n".join(lines).strip())
     if not allowed():
         return None
+    # Only fixed labels can leave the raw OCR pass. Sensitive lines never go to Qwen.
+    identified = interface(raw)
+    if identified:
+        return identified
     if not any(panes):
         return "No usable text detected."
-    details = signals(panes[:-1] if len(panes)>1 and any(panes[:-1]) else panes)
+    details = signals(panes[:-1]) if len(panes)>1 else ""
+    details = details or signals(panes)
     # Balance panes so a long document cannot crowd out the adjacent window.
     size = 4500//max(1,len(panes))
     try:
@@ -72,7 +79,11 @@ def classify(panes):
         item = json.loads(result["message"]["content"])
         if any(item[k] not in values for k,values in CHOICES.items()):
             raise ValueError("Unexpected classification")
-        if item["subject"]=="other content":
+        # Settings require corroborating controls in the source frame.
+        if item["subject"]=="system settings" and not re.search(
+                r"(?i)\b(settings|preferences|configuration)\b"," ".join(panes)):
+            return None
+        if item["subject"] in ("other content","screen capture settings"):
             return None
         if item["activity"] == "Unclear":
             return "Visible content: "+item["subject"]+"."
@@ -86,19 +97,20 @@ def grouped(db):
     rows = db.execute("""SELECT c.id,c.utc,c.offset_minutes,c.display,s.summary FROM captures c
         JOIN summaries s ON s.capture=c.id WHERE c.state='stored' ORDER BY c.utc,c.id""")
     groups = []
-    previous = None
+    previous = {}
     for row in rows:
         stamp = datetime.fromtimestamp(row["utc"]/1000+row["offset_minutes"]*60,timezone.utc)
         day,clock = stamp.strftime("%Y-%m-%d"),stamp.strftime("%H:%M")
         signature = day,row["display"],row["offset_minutes"],row["summary"]
-        if previous == signature and row["utc"]-groups[-1]["utc"] <= 360000:
-            group = groups[-1]
+        prior = previous.get(row["display"])
+        if prior and prior[0]==signature and row["utc"]-prior[1]["utc"] <= 360000:
+            group = prior[1]
         else:
-            group = dict(day=day,start=clock,summary=row["summary"],ids=[])
+            group = dict(day=day,start=clock,summary=row["summary"],ids=[],display=re.sub(r"^.*DISPLAY","Display ",row["display"]))
             groups.append(group)
         group.update(end=clock,utc=row["utc"])
         group["ids"].append(row["id"])
-        previous = signature
+        previous[row["display"]] = signature,group
     return groups
 
 
@@ -116,7 +128,7 @@ def sync_notes(archive):
         if hours != group["end"]:
             hours += "–"+group["end"]
         days.setdefault(day,[f"# Screen context · {day}", "", "Estimated from sampled screens.", ""]).append(
-            f"- {hours} — {group['summary']}  \n  Evidence: "+", ".join(group["ids"]))
+            f"- {hours} · {group['display']} — {group['summary']}  \n  Evidence: "+", ".join(group["ids"]))
     for path in folder.iterdir():
         if path.name.startswith("stage-") or (
                 re.fullmatch(r"\d{4}-\d\d-\d\d\.md",path.name) and path.stem not in days):
@@ -196,7 +208,11 @@ class Processor:
         try:
             with archive.lock:
                 cached = archive.db.execute("""SELECT s.summary FROM captures c JOIN captures old
-                    ON old.digest=c.digest JOIN summaries s ON old.id=s.capture WHERE c.id=?
+                    ON old.digest=c.digest AND old.display=c.display AND old.id!=c.id
+                    JOIN summaries s ON old.id=s.capture
+                    JOIN analysis_versions v ON v.capture=old.id AND v.version>=3
+                    WHERE c.id=? AND NOT EXISTS
+                    (SELECT 1 FROM summaries existing WHERE existing.capture=c.id)
                     AND s.summary NOT IN ('Activity unclear.','No usable text detected.')
                     AND s.summary NOT LIKE '%(OCR only)' AND s.summary NOT LIKE '% other content%'
                     LIMIT 1""",

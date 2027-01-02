@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { handle } from '../../lib/pointsApi'
 const props=defineProps<{compact?:boolean}>()
 type Job={counts:Record<string,number>;processing:{active:boolean;stage:string;warning:string}}
-type Group={start:string;end:string;summary:string;ids:string[]}
+type Group={display:string;start:string;end:string;summary:string;ids:string[]}
 type Context={days:string[];groups:Group[];folder:string}
 const base='/api/desktop/screens'
 const job=ref<Job>()
@@ -79,7 +79,7 @@ onUnmounted(()=>{request++;window.clearInterval(timer)})
     <p v-if="!data.groups.length">No observations yet. Save a screenshot and start local processing to see the first summary.</p>
     <small v-else>Times reflect individual samples in the original local time. Similar consecutive samples are grouped. Gaps don’t indicate inactivity.</small>
     <article v-for="g in data.groups" :key="g.ids[0]" class="grid gap-2 sm:grid-cols-[9rem_1fr]">
-      <time class="text-accent tabular-nums">{{g.start}}{{g.end!==g.start?' – '+g.end:''}}</time>
+      <time class="text-accent tabular-nums">{{g.start}}{{g.end!==g.start?' – '+g.end:''}}<small class="block">{{g.display}}</small></time>
       <div class="min-w-0">
         <p>{{g.summary}}</p>
         <details><summary class="cursor-pointer text-sm">{{g.ids.length}} sample{{g.ids.length===1?'':'s'}} · Evidence IDs</summary>

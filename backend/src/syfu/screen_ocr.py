@@ -54,6 +54,31 @@ def listing(labels):
     return ", ".join(labels[:-1])+", and "+labels[-1]
 
 
+def interface(panes):
+    """Identify the visible interface using multiple cues from this frame only."""
+    text = " ".join(" ".join(panes).casefold().split())
+    def hits(*patterns):
+        return sum(bool(re.search(pattern,text)) for pattern in patterns)
+
+    if hits(r"screenshot timeline",r"private archive",r"search (?:archive|screenshots)",
+            r"show on timeline",r"group repeats",r"all monitors")>=2:
+        return "Browsing the screenshot timeline and saved captures."
+    if hits(r"capture boundaries",r"excluded windows applications",r"save capture settings",
+            r"capture always",r"start manual session",r"keep for how many days")>=2:
+        return "Reviewing screen capture and privacy settings."
+    media = hits(r"\bsubscri(?:be|bed|bers)\b",r"\bviews\b",r"\bshare\b",r"\bcomments\b",
+                 r"\bremix\b",r"\bup next\b",r"\bwatch later\b",r"\bshorts\b",r"\bautoplay\b",
+                 r"\b\d+ (?:hours?|days?|months?|years?) ago\b")
+    youtube = bool(re.search(r"\byou\s*tube\b|youtube\.com",text))
+    if (youtube and media>=2) or media>=5:
+        page = "A YouTube video page" if youtube else "A video page"
+        if hits(r"\bsuspend(?:ed|ion)\b",r"\b(?:cheating|banned|ban|suspension)\b",
+                r"\b(?:matchmaking|gameplay|player|game|gaming|restart)\b")>=2 and "suspen" in text:
+            return page+" shows a game suspension notice."
+        return page+" with video controls and recommendations."
+    return ""
+
+
 def signals(panes):
     descriptions = []
     for pane in panes:

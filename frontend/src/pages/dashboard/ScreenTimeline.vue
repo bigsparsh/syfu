@@ -134,6 +134,14 @@ async function remove(keys:string[]){
   }catch(e){error.value=String(e)}
   finally{deleting.value=false}
 }
+async function reprocess(id:string){
+  try{
+    const result=await post<{active:boolean}>('/reprocess/'+id)
+    viewer.value?.close()
+    message.value=result.active?'Queued for fresh OCR. Refresh after processing.':'Queued. Start local processing in Screen context.'
+    await load(data.value?.page)
+  }catch(e){error.value=String(e)}
+}
 function turn(n:number){
   selected.value=[]
   void load(n)
@@ -205,14 +213,19 @@ function turn(n:number){
             <img loading="lazy" :src="image(entry.items[0]!.id,true)" :alt="'Open '+entry.app+' screenshot at '+times(entry)" draggable="false">
             <span v-if="entry.items.length>1">{{entry.items.length}} frames</span>
           </button>
-          <button v-if="entry.items[0]?.id" class="text-accent text-sm justify-self-start" @click="locate(day,entry.items[0].id)">Show on timeline →</button>
-          <strong v-if="entry.app">{{entry.app}}</strong>
-          <p>{{entry.summary || (entry.state==='failed'?'Requeue this image in Screen context.':entry.state==='incomplete'?'Original or thumbnail unavailable.':'Awaiting local processing.')}}</p>
-          <small>{{entry.display}} · {{entry.mode || entry.items.length+' gap record(s)'}}</small>
-          <details v-if="entry.items.length>1 && entry.state!=='gap' && entry.state!=='incomplete'">
-            <summary class="cursor-pointer">View individual frames</summary>
-            <div class="flex flex-wrap gap-2 mt-2"><button class="act" v-for="item in entry.items" :key="item.id" @click="preview(item.id)">{{item.time}}</button></div>
-          </details>
+          <div v-else class="placeholder">{{entry.state==='gap'?'Skipped interval':'Unavailable'}}</div>
+          <header class="meta"><strong :title="entry.app">{{entry.app||labels[entry.state]}}</strong>
+            <small>{{entry.display.replace(/^.*DISPLAY/i,'Display ')}}</small></header>
+          <p :title="entry.summary">{{entry.summary || (entry.state==='failed'?'Requeue this image in Screen context.':entry.state==='incomplete'?'Original or thumbnail unavailable.':'Awaiting local processing.')}}</p>
+          <footer class="meta">
+            <button v-if="entry.items[0]?.id" class="text-accent text-sm" @click="locate(day,entry.items[0].id)">Show on timeline →</button>
+            <small v-else>{{entry.items.length}} skipped</small>
+            <select v-if="entry.items.length>1 && entry.state!=='gap' && entry.state!=='incomplete'" aria-label="View individual frames" @change="preview(($event.target as HTMLSelectElement).value);($event.target as HTMLSelectElement).value=''">
+              <option value="">Frames</option>
+              <option v-for="item in entry.items" :key="item.id" :value="item.id">{{item.time}}</option>
+            </select>
+            <small v-else>{{entry.mode}}</small>
+          </footer>
         </article>
       </div>
     </section>
@@ -236,6 +249,7 @@ function turn(n:number){
           <img v-else :key="active.item.id" :class="{zoom}" :src="image(active.item.id)" :alt="active.entry.app+' at '+active.item.time" @error="broken=true" draggable="false">
         </div>
         <div class="flex items-center flex-wrap gap-2"><p class="grow">{{active.entry.summary||labels[active.entry.state]}}</p>
+          <button class="act" :disabled="active.entry.state==='running'" @click="reprocess(active.item.id)">Reprocess OCR</button>
           <button class="act danger" :disabled="deleting" @click="remove([active.item.id])">Delete this frame</button>
         </div>
         <p v-if="error" role="alert">{{error}}</p>
@@ -250,11 +264,19 @@ function turn(n:number){
 .filters label{display:grid;gap:6px;width:min(100%,12rem)}
 .filters .search{width:min(100%,24rem)}
 .filters :is(input,select){min-width:0;width:100%}
-.shots{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr));align-items:start}
-.shot{display:grid;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--divider);border-radius:var(--radius-panel);overflow-wrap:anywhere;min-width:0}
+.shots{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr));grid-auto-rows:1fr;align-items:stretch}
+.shot{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:24px auto 24px 63px 34px;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--divider);border-radius:var(--radius-panel);overflow-wrap:anywhere;min-width:0}
 .shot:has(input:checked){border-color:var(--color-accent)}
 .shot.gap{border-style:dashed;background:transparent}
-.shot p{font-size:14px;line-height:1.5}
+.shot p{font-size:14px;line-height:21px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.meta{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.meta strong,.meta button,.shot>div:first-child time{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta small{flex:none}
+.shot .meta select{width:96px;min-height:30px;margin:0;padding:3px 6px;font-size:12px}
+.shot>div:first-child{flex-wrap:nowrap}
+.placeholder,.shot .pic{width:100%;aspect-ratio:16/9;min-height:0}
+.placeholder{display:grid;place-items:center;background:var(--control);border-radius:var(--radius-control)}
+.shot .pic img{height:100%}
 .pic{position:relative;overflow:hidden;border-radius:var(--radius-control);background:#090a0c;cursor:zoom-in}
 .pic img{aspect-ratio:16/9;object-fit:contain;width:100%}
 .pic span{position:absolute;bottom:8px;right:8px;padding:4px 9px;background:#000c;color:white;font-size:12px;border-radius:20px}

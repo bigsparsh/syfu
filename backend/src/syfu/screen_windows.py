@@ -86,20 +86,26 @@ def inspect(display,blocked):
             return None
         left,top,right,bottom = target["bounds"]
         windows = []
+        dominant = None
         foreground = gui.GetForegroundWindow()
         def visit(hwnd,_):
+            nonlocal dominant
             if not gui.IsWindowVisible(hwnd) or gui.IsIconic(hwnd):
                 return True
             x,y,r,b = gui.GetWindowRect(hwnd)
             if min(r,right)<=max(x,left) or min(b,bottom)<=max(y,top):
                 return True
             app = process_name(hwnd)
+            # A maximized window can overlap the adjacent monitor by a thin border.
+            area = (min(r,right)-max(x,left))*(min(b,bottom)-max(y,top))
+            if dominant is None and area >= (right-left)*(bottom-top)*0.12:
+                dominant = app
             windows.append((hwnd,app))
             return True
         gui.EnumWindows(visit,None)
         if not windows or any(app in blocked for _,app in windows):
             return None
-        return target["bounds"],dict(windows).get(foreground,"Desktop"),tuple(windows)
+        return target["bounds"],dominant or dict(windows).get(foreground,"Desktop"),tuple(windows)
 
 
 def grab(bounds):

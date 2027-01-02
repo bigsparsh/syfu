@@ -131,8 +131,9 @@ class Archive:
             db.execute("""UPDATE processing SET state='deferred' WHERE state='done'
                        AND capture IN (SELECT capture FROM summaries WHERE
                        summary LIKE '%(OCR only)' OR
-                       ((summary IN ('Activity unclear.','No usable text detected.') OR summary LIKE '% other content%')
-                        AND capture NOT IN (SELECT capture FROM analysis_versions WHERE version>=2)))""")
+                       ((summary IN ('Activity unclear.','No usable text detected.') OR summary LIKE '% other content%'
+                         OR summary LIKE '%screen capture settings%' OR summary LIKE 'Visible content: system settings%')
+                        AND capture NOT IN (SELECT capture FROM analysis_versions WHERE version>=3)))""")
             db.execute("DELETE FROM retries WHERE capture IN (SELECT capture FROM processing WHERE state='deferred')")
             self.refill(db)
 
@@ -162,7 +163,7 @@ class Archive:
             if not row:
                 return
             if summary:
-                db.execute("INSERT OR REPLACE INTO analysis_versions VALUES(?,2)",(key,))
+                db.execute("INSERT OR REPLACE INTO analysis_versions VALUES(?,3)",(key,))
                 db.execute("DELETE FROM summaries WHERE capture=?",(key,))
                 db.execute("DELETE FROM sessions WHERE id=?",(key,))
                 db.execute("DELETE FROM scores")

@@ -346,6 +346,18 @@ def routes(root,reopen,quit_app,lifecycle):
         c.processor.control(action)
         return c.jobs()
 
+    @router.post("/reprocess/{key}")
+    def reprocess(key:UUID):
+        c = service()
+        with c.archive.transaction() as db:
+            if not db.execute("""UPDATE processing SET state='deferred'
+                WHERE capture=? AND state!='running'""",(key.hex,)).rowcount:
+                raise HTTPException(409,"Frame unavailable or already processing.")
+            db.execute("DELETE FROM retries WHERE capture=?",(key.hex,))
+            db.execute("DELETE FROM analysis_versions WHERE capture=?",(key.hex,))
+            c.archive.refill(db)
+        return {"active":c.processor.active}
+
     @router.get("/context")
     def context(day:str=""):
         c = service()

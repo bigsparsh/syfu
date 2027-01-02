@@ -32,7 +32,7 @@ def run():
             db.execute("INSERT INTO captures VALUES(?,?,?,?,?,?,?,?)",
                        (key,t*1000+d*20,0,f"DISPLAY{d}","app","stored",
                         str(t) if i<31 else "manual-batch-sample",key))
-            db.execute("INSERT INTO summaries VALUES(?,?)",(key,f"Topic {i}"))
+            db.execute("INSERT INTO summaries VALUES(?,?)",(key,f"Topic {i}" + (" long observation"*18 if d==1 else "")))
     result=filmstrip(archive)
     assert len(result["items"])==32
     assert len(result["items"][-1]["frames"])==2
@@ -71,6 +71,12 @@ def run():
         expect(page.locator("dialog.large")).to_be_visible()
         page.keyboard.press("Escape")
         page.get_by_role("button",name="Search screenshots").click()
+        expect(page.locator(".shot")).to_have_count(24)
+        for w in (1600, 390, 1440):
+            page.set_viewport_size({"width":w,"height":900})
+            sizes=page.locator(".shot").evaluate_all("cards=>cards.map(c=>[c.offsetWidth,c.offsetHeight])")
+            assert max(h for _,h in sizes)-min(h for _,h in sizes)<=1, sizes
+            assert max(x for x,_ in sizes)-min(x for x,_ in sizes)<=1, sizes
         page.get_by_placeholder("Summary, app, date or evidence ID").fill("Topic 17")
         expect(page.locator(".shot")).to_have_count(2)
         page.get_by_text("Show on timeline",exact=False).first.click()
