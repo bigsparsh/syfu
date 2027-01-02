@@ -3,7 +3,7 @@ import json
 import secrets
 from threading import Lock
 from time import monotonic
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -87,7 +87,7 @@ def workspace_info(section: str, prompt_id: str, query: str = "", key: str = "",
 
 COMMANDS = {
     "display": "all fields from display: mode (dark/light/system), accent (Periwinkle/Mint/Peach/Rose), start, end, compact, collapsed",
-    "schedule_reminder": "title, at (future local YYYY-MM-DDTHH:MM), repeat (once, daily, weekdays or weekly)",
+    "schedule_reminder": "title, time (local HH:MM or HH:MM:SS), optional date (YYYY-MM-DD), repeat (once, daily, weekdays or weekly). Alternatively use at (future local YYYY-MM-DDTHH:MM) instead of time and date",
     "create_note": "title, body",
     "replace_note": "key, title, body",
     "delete_note": "key",
@@ -131,6 +131,60 @@ def google_account(account, service):
     if len(matches) != 1:
         raise ValueError
     return matches[0]
+
+
+def reminder_params(params, now=None):
+    """Resolve local wall time once so approval schedules exactly the displayed job."""
+    now = now or datetime.now()
+    p = dict(params)
+    if set(p) - {"title", "at", "date", "time", "daily", "repeat", "recurrence"}:
+        raise ValueError("Use title, time, optional date, and repeat.")
+    title = p.get("title")
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
+        raise ValueError("Provide a reminder title of 1 to 120 characters.")
+    repeats = [p[k] for k in ("repeat", "recurrence") if k in p]
+    if "daily" in p:
+        if type(p["daily"]) is not bool:
+            raise ValueError("Use true or false for daily.")
+        repeats.append("daily" if p["daily"] else "once")
+    repeats = [str(v).strip().lower() for v in repeats] or ["once"]
+    repeat = repeats[0]
+    if len(set(repeats))!=1 or repeat not in ("once","daily","weekdays","weekly"):
+        raise ValueError("Choose one repeat frequency: once, daily, weekdays, or weekly.")
+    if "at" in p and ("date" in p or "time" in p):
+        raise ValueError("Use either at or a local time and optional date.")
+    value = p.get("time",p.get("at"))
+    if not isinstance(value,str) or not value.strip():
+        raise ValueError("Provide a local time such as 19:40.")
+    value = value.strip()
+    if "at" in p and len(value)>10 and value[10] in ("T"," "):
+        try:
+            at = datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Use a local date and time like YYYY-MM-DDTHH:MM.") from None
+    else:
+        try:
+            day = date.fromisoformat(p["date"]) if "date" in p else now.date()
+            try:
+                clock = time.fromisoformat(value)
+            except ValueError:
+                clock = datetime.strptime(value.upper().replace(" ",""),"%I:%M%p").time()
+        except (ValueError,TypeError):
+            raise ValueError("Use local time HH:MM or HH:MM:SS and optional date YYYY-MM-DD.") from None
+        if clock.tzinfo is not None:
+            raise ValueError("Use local time without a UTC offset.")
+        if repeat=="weekly" and "date" not in p:
+            raise ValueError("Ask which day to start the weekly alert and include its date.")
+        at = datetime.combine(day,clock)
+        if "date" not in p and at<=now:
+            at += timedelta(days=1)
+    if at.tzinfo is not None or at.microsecond:
+        raise ValueError("Use local time without a UTC offset or fractional seconds.")
+    if at<=now:
+        raise ValueError("That local date and time has passed. Supply a future date or just a time for the next occurrence.")
+    if repeat=="weekdays" and at.weekday()>=5:
+        at += timedelta(days=7-at.weekday())
+    return dict(title=title.strip(),at=at.isoformat(),repeat=repeat)
 
 
 def prepare(command):
@@ -259,10 +313,17 @@ def prepare(command):
 @tool
 def propose_action(action: str, params_json: str, prompt_id: str) -> str:
     """Prepare one reviewed change. First read workspace_info actions. Pass a JSON object string.
+    For a notification job use schedule_reminder with {"title":"Dinner","time":"19:40","repeat":"daily"}.
+    Local time alone selects the next occurrence. Include date YYYY-MM-DD for a specific day.
     This never executes the action. Tell the user to check the card and approve it in chat.
     """
     try:
         command = Command(action=action, params=json.loads(params_json))
+        if action == "schedule_reminder":
+            try:
+                command.params = reminder_params(command.params)
+            except (ValueError, OverflowError) as exc:
+                return f"Error: {exc} Use schedule_reminder for this alert. Do not create a task or calendar block."
         if action in ("replace_note", "delete_note"):
             from syfu.memory import note_version
             command.params["version"] = note_version(command.params["key"])
@@ -279,6 +340,8 @@ def propose_action(action: str, params_json: str, prompt_id: str) -> str:
             return result
     except (KeyError, TypeError, ValueError, HTTPException):
         pass
+    if action == "schedule_reminder":
+        return 'Error: Use a JSON object with title, time (HH:MM), and repeat (once, daily, weekdays, weekly).'
     return "Error: Check the action, fields, length and permissions."
 
 
