@@ -2,6 +2,7 @@
 import { nextTick, computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import { useRoute } from 'vue-router'
+import Filmstrip from './Filmstrip.vue'
 import Icon from '../../components/Icon.vue'
 
 type Sample = {id:string; time:string; utc:number}
@@ -11,6 +12,13 @@ const defaults=()=>({query:'',display:'',app:'',first:'',last:'',start:'',end:''
 const filters=reactive(defaults())
 const evidence=useRoute().query.evidence
 if(typeof evidence==='string' && /^[a-f0-9]{32}$/.test(evidence)) filters.query=evidence
+const mode=ref<'timeline'|'search'>(filters.query?'search':'timeline')
+const jump=ref<{day:string;id:string}>()
+function locate(day:string,id:string){
+  jump.value={day,id}
+  mode.value='timeline'
+  document.querySelector('.workspace-content')?.scrollTo(0,0)
+}
 const data=ref<Results>()
 const loading=ref(true), error=ref(''), message=ref(''), deleting=ref(false)
 const selected=ref<string[]>([])
@@ -35,7 +43,8 @@ const times=(e:Entry)=> {
   const a=e.items[0]!.time, b=e.items[e.items.length-1]!.time
   return a===b?a:[a,b].sort().join(' – ')
 }
-let closed=false, opened=false, version=0, timer=0
+const opened=ref(false)
+let closed=false, version=0, timer=0
 async function post<T>(url:string,body?:unknown){
   return handle<T>(await fetch(base+url,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}))
 }
@@ -44,22 +53,23 @@ function leave(){
   closed=true
   version++
   window.clearTimeout(timer)
-  if(opened){
-    opened=false
+  if(opened.value){
+    opened.value=false
     void fetch(base+path+'/close',{method:'POST',keepalive:true}).then(signal).catch(()=>{})
   }
 }
 async function open(){
   try{
     await post(path+'/open')
-    opened=true
+    opened.value=true
     if(closed){leave();return}
     signal()
-    await load()
+    if(mode.value==='search')await load()
+    else loading.value=false
   }catch(e){error.value=String(e);loading.value=false}
 }
 async function load(page=0){
-  if(!opened||closed)return
+  if(!opened.value||closed)return
   const id=++version
   loading.value=true
   error.value=''
@@ -73,6 +83,9 @@ async function load(page=0){
   }catch(e){if(id===version){error.value=String(e);data.value=undefined}}
   finally{if(id===version)loading.value=false}
 }
+watch(mode,next=>{
+  if(next==='search'){jump.value=undefined;void load(data.value?.page)}
+})
 watch(filters,()=>{
   version++
   loading.value=true
@@ -131,14 +144,17 @@ function turn(n:number){
 <template>
   <section class="planner page-grid timeline">
     <div class="flex flex-wrap items-center gap-3">
-      <div class="grow">
-        <h2 class="flex gap-2 items-center"><Icon name="activity" :size="20"/>Private archive</h2>
-        <small>{{opened?'Times use the original local clock.':'Opening the local archive…'}}</small>
-      </div>
+      <nav class="flex gap-2 grow flex-wrap" aria-label="Screenshot views">
+        <button class="act" :class="{primary:mode==='timeline'}" :aria-pressed="mode==='timeline'" @click="mode='timeline'"><Icon name="activity" :size="16"/> Timeline</button>
+        <button class="act" :class="{primary:mode==='search'}" :aria-pressed="mode==='search'" @click="mode='search'"><Icon name="search" :size="16"/> Search screenshots</button>
+      </nav>
       <RouterLink class="act" to="/dashboard/memory?tab=screens">Screen context</RouterLink>
       <RouterLink class="act" to="/dashboard/settings?section=screens">Screen privacy</RouterLink>
-      <button class="act" :disabled="loading" @click="opened?load(data?.page):open()"><Icon name="refreshCw" :size="15"/> Refresh</button>
+      <button v-if="mode==='search'||!opened" class="act" :disabled="loading" @click="opened?load(data?.page):open()"><Icon name="refreshCw" :size="15"/> Refresh</button>
     </div>
+    <p v-if="!opened" role="status">{{error||'Opening local archive…'}}</p>
+    <Filmstrip v-else-if="mode==='timeline'" :endpoint="base+path" :jump="jump"/>
+    <template v-else>
     <section class="panel grid gap-3">
       <div class="filters">
         <label class="search">Search archive<input v-model="filters.query" type="search" maxlength="180" autocomplete="off" spellcheck="false" placeholder="Summary, app, date or evidence ID"></label>
@@ -189,6 +205,7 @@ function turn(n:number){
             <img loading="lazy" :src="image(entry.items[0]!.id,true)" :alt="'Open '+entry.app+' screenshot at '+times(entry)" draggable="false">
             <span v-if="entry.items.length>1">{{entry.items.length}} frames</span>
           </button>
+          <button v-if="entry.items[0]?.id" class="text-accent text-sm justify-self-start" @click="locate(day,entry.items[0].id)">Show on timeline →</button>
           <strong v-if="entry.app">{{entry.app}}</strong>
           <p>{{entry.summary || (entry.state==='failed'?'Requeue this image in Screen context.':entry.state==='incomplete'?'Original or thumbnail unavailable.':'Awaiting local processing.')}}</p>
           <small>{{entry.display}} · {{entry.mode || entry.items.length+' gap record(s)'}}</small>
@@ -224,6 +241,7 @@ function turn(n:number){
         <p v-if="error" role="alert">{{error}}</p>
       </template>
     </dialog>
+    </template>
   </section>
 </template>
 

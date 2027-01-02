@@ -85,3 +85,48 @@ def timeline(archive, filters):
     page = min(filters.page,pages-1)
     return dict(events=events[page*size:(page+1)*size],page=page,pages=pages,
                 matches=matches,skipped=skipped,total=len(frames),apps=apps,displays=displays)
+
+
+def filmstrip(archive,day=None):
+    """Build one time axis across monitors, independently of gallery pagination."""
+    local_day = "date(utc/1000 + offset_minutes*60,'unixepoch')"
+    with archive.lock:
+        days = [r[0] for r in archive.db.execute(
+            f"SELECT DISTINCT {local_day} AS d FROM captures ORDER BY d DESC")]
+        selected = day.isoformat() if day else days[0] if days else date.today().isoformat()
+        rows = archive.db.execute(f"""
+            SELECT c.id,c.utc,c.offset_minutes,c.display,c.app,c.slot,c.state,s.summary
+            FROM captures c LEFT JOIN summaries s ON s.capture=c.id
+            WHERE {local_day}=? ORDER BY c.utc,c.id""",(selected,)).fetchall()
+        gaps = archive.db.execute("""SELECT slot,display,result FROM ticks
+            WHERE result NOT IN ('Saved','Writing')
+              AND date(slot,'unixepoch','localtime')=? ORDER BY slot""",(selected,)).fetchall()
+
+    moments = {}
+    previous = None
+    displays = set()
+    for row in rows:
+        display,slot,utc = row["display"],row["slot"],row["utc"]
+        displays.add(display)
+        manual = slot.startswith("manual-")
+        # Older manual captures had one random slot ID per monitor.
+        if manual and not slot.startswith("manual-batch-"):
+            if previous and utc-previous["utc"]<=2000 and display not in previous["frames"]:
+                slot = previous["key"]
+        stamp = utc if manual else int(slot)*1000
+        group = moments.setdefault(slot,dict(key=slot,utc=stamp,offset=row["offset_minutes"],
+                                             manual=manual,frames={}))
+        group["frames"][display] = dict(id=row["id"],app=row["app"],summary=row["summary"] or "",
+                                        missing=row["state"]!="stored")
+        previous = group if manual and not slot.startswith("manual-batch-") else None
+    for gap in gaps:
+        display,slot = gap["display"],gap["slot"]
+        displays.add(display)
+        group = moments.setdefault(str(slot),dict(key=str(slot),utc=slot*1000,manual=False,
+            offset=int(datetime.fromtimestamp(slot).astimezone().utcoffset().total_seconds()/60),frames={}))
+        group["frames"].setdefault(display,dict(id="",missing=True,app="",summary=gap["result"]))
+    items = sorted(moments.values(),key=lambda row:row["utc"])
+    for group in items:
+        stamp = datetime.fromtimestamp(group["utc"]/1000+group["offset"]*60,timezone.utc)
+        group["clock"] = stamp.strftime("%H:%M:%S")
+    return dict(day=selected,days=days,displays=sorted(displays),items=items)

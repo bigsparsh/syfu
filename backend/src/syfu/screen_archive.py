@@ -282,7 +282,7 @@ class Archive:
                          1,slot or "manual-"+key))
                     db.execute("INSERT INTO processing VALUES(?,'deferred')",(key,))
                     self.refill(db)
-                    if slot:
+                    if slot and not slot.startswith("manual-"):
                         db.execute("UPDATE ticks SET result='Saved' WHERE slot=? AND display=?",(int(slot),display))
                     for name,value in data.items():
                         atomic(self.path(name),self.sealed(name,value))

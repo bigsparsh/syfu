@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from syfu import screen_windows as windows
 from syfu.screen_archive import Archive
 from syfu import accountability
-from syfu.screen_timeline import Filters, timeline
+from syfu.screen_timeline import Filters, timeline, filmstrip
 from syfu.screen_context import Processor, grouped
 
 
@@ -265,12 +265,13 @@ class Controller:
                         failures[display]="Screen changed during capture."
                 except Exception:
                     failures[display]="Unable to verify or capture this display."
+            batch = str(slot) if slot else "manual-batch-"+secrets.token_hex(16)
             for display,before,image,stamp in frames:
                 if display in failures:
                     continue
                 try:
                     self.archive.save(image,display,before[1],
-                        lambda:inspect(display)==before,str(slot) if slot else None,stamp)
+                        lambda:inspect(display)==before,batch,stamp)
                 except HTTPException as exc:
                     failures[display]=exc.detail
                 except Exception:
@@ -498,6 +499,13 @@ def routes(root,reopen,quit_app,lifecycle):
         if viewer not in c.viewers:
             raise HTTPException(409,"Reopen the timeline to browse screenshots.")
         return timeline(c.archive,filters)
+
+    @router.get("/timeline/{viewer}/filmstrip")
+    def filmstrip_day(viewer:UUID,day:date|None=None):
+        c = service()
+        if viewer not in c.viewers:
+            raise HTTPException(409,"Open the timeline before browsing.")
+        return filmstrip(c.archive,day)
 
     @router.get("/archive")
     def archive(offset:int=0):

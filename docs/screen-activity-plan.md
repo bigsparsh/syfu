@@ -86,3 +86,9 @@ Score = 100 × aligned samples / (aligned + explicitly off-plan samples). Withou
 Select the Windows displays under Settings → Screen privacy. Both manual and scheduled capture save one image per eligible display. Disconnected or excluded displays are skipped independently. Capture always ignores From and Until for the current session without bypassing pause, lock, app exclusions or startup preferences. Previously saved equal times migrate to that setting. Recheck your display selection after a Windows display configuration change.
 
 Filter the Timeline by monitor. Each screenshot is a separate evidence sample. Estimated timetable minutes count simultaneous captures once and mark conflicting results as unresolved.
+
+## Synchronized timeline
+
+Timeline opens on the latest recorded day. The top previews share a playhead across one track per display. Drag along a track, use the arrow keys, or play through observations. Playback advances by sample. Empty time spans remain visible on the ruler. Select a preview for full size. The Search screenshots tab retains the gallery filters and deletion controls. Show on timeline jumps to the matching observation across displays.
+
+Automatic frames share the UTC schedule slot. New manual captures share a batch ID. Older manual images on different monitors within two seconds are paired approximately. A missing monitor has a placeholder instead of a frame from another time.
