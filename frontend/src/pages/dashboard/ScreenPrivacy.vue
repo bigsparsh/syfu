@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
-type Pref = { display:string; start:string; end:string; blocked:string[]; days:number }
-type State = { settings:Pref; displays:{id:string; width:number; height:number; primary:boolean}[]
+type Pref = { displays:string[]; always:boolean; start:string; end:string; blocked:string[]; days:number }
+type Startup = {capture:boolean;ocr:boolean}
+type State = { startup:Startup; startup_warning:string; processing:boolean; saved?:number; skipped?:Record<string,string>; settings:Pref; displays:{id:string; width:number; height:number; primary:boolean}[]
   storage:{free:number; used:number; reserve:number; low:boolean; count:number}
   automatic:boolean; next:number|null; enabled:boolean; ready:boolean; viewing:boolean; until:number; status:string }
-type Frame = { id:string; utc:number; app:string; state:string }
+type Frame = { display:string; id:string; utc:number; app:string; state:string }
 const base='/api/desktop/screens'
 const state=ref<State>()
 const prefs=ref<Pref>()
+const nameOf=(id:string)=>id.replace(/^.*DISPLAY/i,'Display ')
+const offline=computed(()=>(prefs.value?.displays??[]).filter(id=>!state.value?.displays.some(m=>m.id===id)))
+const changed=computed(()=>{
+  const a=prefs.value,b=state.value?.settings
+  return !a || !b || a.always!==b.always || a.start!==b.start || a.end!==b.end ||
+    a.displays.length!==b.displays.length || a.displays.some(id=>!b.displays.includes(id))
+})
 const blocked=ref('')
 const until=ref('')
 const message=ref('')
@@ -30,11 +38,20 @@ async function load() {
     if(busy.value || closed) return
     state.value=next
     if(!prefs.value) {
-      prefs.value={...next.settings,display:next.settings.display || next.displays[0]?.id || ''}
+      prefs.value={...next.settings,displays:next.settings.displays.length?[...next.settings.displays]:next.displays.slice(0,1).map(m=>m.id)}
       blocked.value=next.settings.blocked.join(', ')
       if(next.viewing) await page(0)
     }
   } catch(e) { message.value=String(e) }
+}
+async function startup(capture:boolean,ocr:boolean) {
+  if(!state.value || busy.value) return
+  busy.value=true
+  try {
+    state.value=await api<State>('/startup','PUT',{capture,ocr})
+    message.value='Startup choices saved. They take effect the next time SYFU starts.'
+  } catch(e) { message.value=String(e) }
+  finally { busy.value=false }
 }
 async function page(n:number) {
   frames.value=await api<Frame[]>('/archive?offset='+n)
@@ -45,9 +62,12 @@ async function run(action:string) {
   if(busy.value || !state.value || !prefs.value) return
   const cfg={...prefs.value,blocked:blocked.value.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean)}
   if(action==='save' && cfg.days && !confirm('Saving this retention rule permanently deletes captures older than '+cfg.days+' days. Continue?')) return
-  if(action==='auto' && !confirm('Save an encrypted screenshot every five minutes during the saved hours? This continues in the Windows tray after you close the dashboard. Screenshots can include sensitive data. Use Ctrl+Alt+F10 to pause or quit SYFU from the tray to stop.')) return
-  if(action==='start' && !confirm('Enable manual screenshots for this session using the saved monitor and exclusions? Screenshots can contain private information.')) return
-  if(action==='capture' && !confirm('Save one screenshot of the selected display in 5 seconds? Switch to the screen you want to capture. Ctrl+Alt+F10 cancels.')) return
+  const saved=state.value.settings
+  const monitors=saved.displays.map(nameOf).join(', ')
+  const hours=saved.always?'at any hour':'from '+saved.start+' to '+saved.end
+  if(action==='auto' && !confirm('Save a separate screenshot every five minutes on '+monitors+' '+hours+'? This continues in the Windows tray after you close the dashboard. Screenshots can include sensitive data. Use Ctrl+Alt+F10 to pause or quit SYFU from the tray to stop.')) return
+  if(action==='start' && !confirm('Enable manual screenshots for this session on '+monitors+' '+hours+' with the saved exclusions? Screenshots can contain private information.')) return
+  if(action==='capture' && !confirm('Capture '+monitors+' in 5 seconds? Switch to the screen you want to capture. Ctrl+Alt+F10 cancels.')) return
   busy.value=true
   message.value=''
   try {
@@ -66,7 +86,7 @@ async function run(action:string) {
       blocked.value=next.settings.blocked.join(', ')
       message.value='Preferences saved. Capture is off.'
     }
-    if(action==='capture') message.value='Saved one encrypted screenshot.'
+    if(action==='capture') message.value=['Screenshots saved: '+next.saved,...Object.entries(next.skipped??{}).map(([id,why])=>nameOf(id)+' - '+why)].join(' · ')
     if(action==='view') await page(0)
     if(action==='close') { frames.value=[]; full.value='' }
     window.dispatchEvent(new Event('screen-status'))
@@ -97,25 +117,45 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
   <section class="planner grid gap-4 min-w-0">
     <p role="status" v-if="message">{{ message }}</p>
     <template v-if="state && prefs">
+      <section class="panel grid gap-3">
+        <h2>When SYFU starts</h2>
+        <p>Includes Windows sign-in. Capture saves a separate screenshot every five minutes on
+          {{state.settings.displays.map(nameOf).join(' and ') || 'your saved monitors'}}
+          {{state.settings.always?'at any hour':'from '+state.settings.start+' to '+state.settings.end}}.
+          Local OCR processes queued and new screenshots. Qwen generates daily plaintext summaries outside your vault.</p>
+        <div class="monitor-grid">
+          <label class="monitor"><input type="checkbox" role="switch" :checked="state.startup.capture"
+            :disabled="busy || (!state.startup.capture && (!state.settings.displays.length || changed))"
+            @change="startup(!state.startup.capture,state.startup.ocr)">Start capture</label>
+          <label class="monitor"><input type="checkbox" role="switch" :checked="state.startup.ocr"
+            :disabled="busy" @change="startup(state.startup.capture,!state.startup.ocr)">Start local OCR</label>
+        </div>
+        <button v-if="!state.startup.capture || !state.startup.ocr" class="act primary justify-self-start"
+          :disabled="busy || changed || !state.settings.displays.length" @click="startup(true,true)">Enable both at startup</button>
+        <button v-else class="act justify-self-start" :disabled="busy" @click="startup(false,false)">Disable both at startup</button>
+        <small>Startup choices save immediately. Pause and Stop apply to the current session. Lock, exclusions and disk safeguards stay active.</small>
+        <p role="alert" v-if="state.startup_warning">{{state.startup_warning}}</p>
+      </section>
       <div class="panel grid gap-3">
         <div class="flex flex-wrap gap-3 items-center">
           <h2 class="grow">Screen privacy</h2><strong class="text-accent">{{ state.status }}</strong>
         </div>
         <p>Each screenshot may include private messages, notifications and passwords.
-          Capture starts off after every restart. Images stay local.</p>
-        <RouterLink class="text-accent justify-self-start" to="/dashboard/memory?tab=screens">Manage local OCR and screen summaries</RouterLink>
-        <p>Automatic sessions run at :00, :05, :10 and every five minutes during saved hours, even after closing the dashboard. Use the SYFU tray icon to reopen or quit. Ctrl+Alt+F10 pauses capture.</p>
+          Images stay local.</p>
+        <RouterLink class="text-accent justify-self-start" to="/dashboard/memory?tab=screens">Local OCR {{state.processing?'on':'off'}} · Manage screen summaries</RouterLink>
+        <p>Automatic sessions run at :00, :05, :10 and every five minutes when allowed by your schedule, even after closing the dashboard. Use the SYFU tray icon to reopen or quit. Ctrl+Alt+F10 pauses capture.</p>
         <p v-if="state.automatic" class="text-accent">{{ state.next ? 'Next scheduled check - '+new Date(state.next*1000).toLocaleString() : 'Schedule paused' }}</p>
+        <p v-if="changed">Save your monitor and schedule changes before starting a new session.</p>
         <p v-if="!state.ready">Waiting for the Windows tray and Ctrl+Alt+F10 shortcut. If unavailable, check shortcut conflicts.</p>
         <p v-if="state.storage.low" role="alert">Low disk space. Free space before resuming.</p>
         <div class="flex flex-wrap gap-2">
           <template v-if="!state.enabled">
-            <button class="act primary" :disabled="busy || !state.ready || !state.settings.display || state.viewing || state.storage.low" @click="run('auto')">Start every 5 minutes</button>
-            <button class="act" :disabled="busy || !state.ready || !state.settings.display || state.viewing || state.storage.low" @click="run('start')">Start manual session</button>
+            <button class="act primary" :disabled="busy || !state.ready || changed || !state.settings.displays.length || state.storage.low" @click="run('auto')">Start every 5 minutes</button>
+            <button class="act" :disabled="busy || !state.ready || changed || !state.settings.displays.length || state.storage.low" @click="run('start')">Start manual session</button>
           </template>
           <template v-else>
-            <button class="act primary" :disabled="busy || state.viewing || state.until>Date.now()/1000 || state.status==='Outside hours'" @click="run('capture')">Capture now</button>
-            <button v-if="state.until>Date.now()/1000" class="act" :disabled="busy || state.viewing" @click="run('resume')">Resume</button>
+            <button class="act primary" :disabled="busy || state.until>Date.now()/1000 || state.status==='Outside hours'" @click="run('capture')">Capture now</button>
+            <button v-if="state.until>Date.now()/1000" class="act" :disabled="busy" @click="run('resume')">Resume</button>
             <button v-else class="act" :disabled="busy" @click="run('pause')">Pause</button>
             <button class="act" :disabled="busy" @click="run('stop')">Stop</button>
           </template>
@@ -128,25 +168,39 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
       </div>
       <form class="panel grid gap-3" @submit.prevent="run('save')">
         <h2>Capture boundaries</h2>
-        <label>Monitor<select v-model="prefs.display" required>
-          <option v-for="(m,i) in state.displays" :key="m.id" :value="m.id">Display {{ i+1 }} · {{ m.width }} × {{ m.height }} {{ m.primary?'· Primary':'' }}</option>
-        </select></label>
-        <div class="flex flex-wrap gap-3">
-          <label>From<input type="time" required v-model="prefs.start"></label>
-          <label>Until<input type="time" required v-model="prefs.end"></label>
+        <fieldset class="grid gap-2 min-w-0">
+          <legend class="mb-2">Monitors · {{prefs.displays.length}} selected</legend>
+          <div class="monitor-grid">
+            <label v-for="m in state.displays" :key="m.id" class="monitor">
+              <input type="checkbox" v-model="prefs.displays" :value="m.id">
+              <span>{{nameOf(m.id)}} {{m.primary?'· Primary':''}}<small class="block">{{m.width}} × {{m.height}}</small></span>
+            </label>
+            <label v-for="id in offline" :key="id" class="monitor">
+              <input type="checkbox" v-model="prefs.displays" :value="id">{{nameOf(id)}} · Disconnected
+            </label>
+          </div>
+          <small v-if="offline.length">Disconnected screens are skipped. Reconnect or deselect them before saving.</small>
+          <small v-else>Each selected monitor saves a separate image. Exclusions apply per monitor.</small>
+        </fieldset>
+        <div class="flex flex-wrap items-end gap-3">
+          <label>From<input type="time" required v-model="prefs.start" :disabled="prefs.always"></label>
+          <label>Until<input type="time" required v-model="prefs.end" :disabled="prefs.always"></label>
+          <label class="monitor"><input type="checkbox" role="switch" v-model="prefs.always">Capture always</label>
         </div>
-        <small>Local time. Equal times allow all day. Overnight ranges are supported.</small>
+        <small v-if="prefs.always">All hours during a started session. Pause, lock and app exclusions still apply.</small>
+        <small v-else-if="prefs.start===prefs.end">Choose different times or enable Capture always.</small>
+        <small v-else>Local time. Overnight ranges are supported.</small>
         <label>Excluded Windows applications<textarea rows="3" v-model="blocked" placeholder="Example.exe, AnotherApp.exe"></textarea></label>
         <small>Skip the whole image if a listed app overlaps this monitor. Use executable names separated by commas. Exclusions cannot detect individual browser tabs or all sensitive content.</small>
         <label>Keep for how many days?<input type="number" required min="0" max="3650" v-model.number="prefs.days"></label>
         <small>0 keeps all images. Saving stops the session. Start again to apply your changes.</small>
-        <button class="act justify-self-start" :disabled="busy">Save capture settings</button>
+        <button class="act justify-self-start" :disabled="busy || !prefs.displays.length || !!offline.length || (!prefs.always && prefs.start===prefs.end)">Save capture settings</button>
       </form>
       <div class="panel grid gap-3 min-w-0">
         <RouterLink class="text-accent justify-self-start" to="/dashboard/timeline">Browse screenshot timeline</RouterLink>
         <h2>Private archive · {{ state.storage.count }}</h2>
         <p>{{ size(state.storage.used) }} used · {{ size(state.storage.free) }} free · 2 GB reserved</p>
-        <p>Encrypted under your Windows account. Excluded from backups, chat and Memory. Opening the archive pauses capture.</p>
+        <p>Encrypted under your Windows account. Excluded from backups, chat and Memory.</p>
         <button class="act justify-self-start" :disabled="busy" @click="run(state.viewing?'close':'view')">{{state.viewing?'Close archive':'Open archive'}}</button>
         <template v-if="state.viewing">
           <img v-if="full" :src="base+'/image/'+full" alt="Selected screenshot" class="w-full">
@@ -154,7 +208,7 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
             <button v-if="frame.state==='stored'" @click="full=frame.id" aria-label="View screenshot">
               <img class="max-w-32" alt="" :src="base+'/image/'+frame.id+'?thumb=true'">
             </button>
-            <span>{{ new Date(frame.utc).toLocaleString() }} · {{ frame.app }} · {{ frame.state }}</span>
+            <span>{{ new Date(frame.utc).toLocaleString() }} · {{ nameOf(frame.display) }} · {{ frame.app }} · {{ frame.state }}</span>
             <button class="act" @click="remove('one',frame.id)">Delete</button>
           </div>
           <div class="flex gap-2">
@@ -172,3 +226,10 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
     </template>
   </section>
 </template>
+
+<style scoped>
+.monitor-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),255px))}
+label.monitor{display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px 14px;border-radius:var(--radius-control);border:1px solid var(--divider)}
+label.monitor:has(:checked){border-color:var(--color-accent);background:color-mix(in srgb,var(--color-accent) 8%,transparent)}
+input[type=time]:disabled{opacity:.45}
+</style>

@@ -4,7 +4,7 @@ Windows desktop phases 1 through 3 await user testing. The roadmap below reconst
 
 ## Operating principles
 
-- Choose one monitor and save the allowed hours, app exclusions and retention under Settings → Screen privacy. Start a manual session or choose Start every 5 minutes. Each session needs explicit consent. Restarting SYFU clears consent.
+- Choose one or more monitors and save the allowed hours, app exclusions and retention under Settings → Screen privacy. Start a manual session or choose Start every 5 minutes. Capture and local OCR default to off. Under When SYFU starts, choose either feature or Enable both at startup once. Settings persist in the private archive and apply on desktop launch, including Windows sign-in.
 - Store all successful original frames, including repeats, in an encrypted local archive outside the workspace backup and Obsidian vault. Group similar frames only for presentation and inference.
 - Eight hours of five-minute intervals gives 96 slots a day. At 1 MB per frame this is about 2.9 GB per monitor over 30 days before thumbnails. Actual disk use depends on the display and content.
 - Never send images, OCR, summaries or scoring evidence to cloud models. Keep these out of telemetry, diagnostics, general search and chat tools. Treat screen content as untrusted data. Never execute instructions found in it or automatically change tasks.
@@ -14,7 +14,7 @@ Windows desktop phases 1 through 3 await user testing. The roadmap below reconst
 
 Use a visible indicator, Windows tray and global Ctrl+Alt+F10 pause. Allow a timed pause, stop and manual capture with a five-second countdown. Avoid hidden startup.
 
-Skip locked, disconnected, sleeping and secure desktops. Reject the entire frame if an excluded window overlaps the monitor or eligibility is uncertain. Recheck conditions before storing. Suspend capture while the archive is open. Screenshots can still contain sensitive information.
+Skip locked, disconnected, sleeping and secure desktops. Reject the entire frame if an excluded window overlaps the monitor or eligibility is uncertain. Recheck conditions before storing. Browsing the archive leaves the capture schedule unchanged. Screenshots can still contain sensitive information.
 
 Use an owner-only folder, a Windows DPAPI-protected key and authenticated encryption for the catalog, screenshots and thumbnails. Serve only authenticated local image requests by capture ID with caching disabled. Record UTC timestamps, local offsets, monitor, application, digest, version and slot. Use atomic writes and reconcile interrupted work at startup.
 
@@ -26,7 +26,7 @@ Use disposable content. Observe privacy gates, mixed DPI, secondary monitors, st
 
 ## Phase 2 — Five-minute collector and job recovery
 
-Automatic sessions continue in the tray after closing the dashboard. Reopen SYFU from the tray, pause for 15 minutes, pause indefinitely, stop capture or quit SYFU. Quit stops all capture. Start a fresh session after restarting.
+Automatic sessions continue in the tray after closing the dashboard. Reopen SYFU from the tray, pause for 15 minutes, pause indefinitely, stop capture or quit SYFU. Quit stops all capture. Stop and pause apply to the current session. Disable startup separately to prevent resumption.
 
 Use five-minute wall-clock boundaries and UTC slot identifiers. Lease the selected display and serialize archive writes. Log skipped slots, interruptions and sleep gaps. Never capture missed images retroactively. Keep collection separate from OCR, chat processing and reminders.
 
@@ -56,7 +56,7 @@ Use disposable test images through Phase 2. Start a visible opt-in pilot on one 
 
 ## Phase 3 desktop operation
 
-Open Memory → Screen context or Jobs and select Start local processing. This authorizes the entire pending archive and future screenshots for the current SYFU process. Keep SYFU open or run an automatic capture session in the tray. Start processing again after a restart. Pausing discards pending results, although a local request already underway can finish. Requeue failed work after fixing Windows recognition languages or making qwen3:4b available in Ollama at 127.0.0.1:11434.
+Open Memory → Screen context or Jobs and select Start local processing. This authorizes the entire pending archive and future screenshots for the current SYFU process. Keep SYFU open or run an automatic capture session in the tray. The Start local OCR preference resumes the queue at the next desktop launch. Pausing discards pending results, although a local request already underway can finish. Requeue failed work after fixing Windows recognition languages or making qwen3:4b available in Ollama at 127.0.0.1:11434.
 
 The worker reuses exact duplicate frame classifications. Windows OCR runs in memory. Lines matching sensitive patterns are skipped before local inference. The model picks an activity, subject and topic from a closed vocabulary. This deliberately limits detail. Interpret the result as an estimate of visible content. Adjacent matching samples on the same display up to six minutes apart share a time range. Empty OCR yields an explicit no-text observation.
 
@@ -64,7 +64,7 @@ Daily Markdown files live in the private screen archive under screen-context, ou
 
 ## Phase 4 desktop operation
 
-Choose Timeline under Knowledge & insights. Opening Timeline suspends capture while browsing. Leaving releases the timeline pause. Manual pauses and archive viewers remain independent. Images load through authenticated local requests with caching disabled.
+Choose Timeline under Knowledge & insights. Browsing Timeline leaves capture running. Pause manually to avoid capturing visible archive images. Images load through authenticated local requests with caching disabled.
 
 Search uses all typed words against saved summaries, foreground executable, display, local date and time, capture mode, processing state and evidence ID. Image-only text is unavailable. Date bounds include both days. Time bounds apply each day and may wrap past midnight. Gap records use the current time zone and have no foreground application. Clearing application filters reveals them.
 
@@ -79,3 +79,10 @@ Tasks are eligible on the interval between their associated date and deadline, o
 Each sample has one attribution. Shared title terms plus another matching term, or a sufficiently long title term inside a scheduled window, can count automatically. Ambiguous results remain unresolved. Confidence is a rule-based label. Override a sample by linking it to a plan, confirming alignment or off-plan activity, marking it unresolved or excluding it. Choose automatic matching to reset. These decisions live in the encrypted catalog and are removed with the capture.
 
 Score = 100 × aligned samples / (aligned + explicitly off-plan samples). Without scored samples there is no percentage. Read this alongside the fraction of classified observations and coverage. Unknown and missing time is never a penalty. Automatic captures estimate five-minute windows clipped to elapsed, non-overlapping fixed-slot minutes. Manual samples contribute to the sample score only. Time is estimated, not a continuous record. The timeline link narrows the archive to one evidence ID.
+
+
+## Multiple monitors
+
+Select the Windows displays under Settings → Screen privacy. Both manual and scheduled capture save one image per eligible display. Disconnected or excluded displays are skipped independently. Capture always ignores From and Until for the current session without bypassing pause, lock, app exclusions or startup preferences. Previously saved equal times migrate to that setting. Recheck your display selection after a Windows display configuration change.
+
+Filter the Timeline by monitor. Each screenshot is a separate evidence sample. Estimated timetable minutes count simultaneous captures once and mark conflicting results as unresolved.

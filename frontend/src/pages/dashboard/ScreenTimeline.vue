@@ -6,8 +6,8 @@ import Icon from '../../components/Icon.vue'
 
 type Sample = {id:string; time:string; utc:number}
 type Entry = {day:string; app:string; display:string; mode:string; state:string; summary:string; items:Sample[]}
-type Results = {events:Entry[]; apps:string[]; pages:number; page:number; total:number; matches:number; skipped:number}
-const defaults=()=>({query:'',app:'',first:'',last:'',start:'',end:'',status:'',grouped:true,oldest:false})
+type Results = {events:Entry[]; displays:string[]; apps:string[]; pages:number; page:number; total:number; matches:number; skipped:number}
+const defaults=()=>({query:'',display:'',app:'',first:'',last:'',start:'',end:'',status:'',grouped:true,oldest:false})
 const filters=reactive(defaults())
 const evidence=useRoute().query.evidence
 if(typeof evidence==='string' && /^[a-f0-9]{32}$/.test(evidence)) filters.query=evidence
@@ -133,7 +133,7 @@ function turn(n:number){
     <div class="flex flex-wrap items-center gap-3">
       <div class="grow">
         <h2 class="flex gap-2 items-center"><Icon name="activity" :size="20"/>Private archive</h2>
-        <small>{{opened?'Capture is suspended while you browse. Times use the original local clock.':'Opening the local archive…'}}</small>
+        <small>{{opened?'Times use the original local clock.':'Opening the local archive…'}}</small>
       </div>
       <RouterLink class="act" to="/dashboard/memory?tab=screens">Screen context</RouterLink>
       <RouterLink class="act" to="/dashboard/settings?section=screens">Screen privacy</RouterLink>
@@ -142,6 +142,7 @@ function turn(n:number){
     <section class="panel grid gap-3">
       <div class="filters">
         <label class="search">Search archive<input v-model="filters.query" type="search" maxlength="180" autocomplete="off" spellcheck="false" placeholder="Summary, app, date or evidence ID"></label>
+        <label>Monitor<select v-model="filters.display"><option value="">All monitors</option><option v-for="id in data?.displays" :key="id" :value="id">{{id.replace(/^.*DISPLAY/i,'Display ')}}</option></select></label>
         <label>Foreground app<select v-model="filters.app"><option value="">All apps</option><option v-for="app in data?.apps" :key="app">{{app}}</option></select></label>
         <label>Show<select v-model="filters.status">
           <option value="">All activity</option><option value="done">Processed</option><option value="queued">Pending</option>
@@ -206,7 +207,7 @@ function turn(n:number){
     <dialog ref="viewer" class="planner lightbox" aria-label="Full screenshot" @keydown.left.prevent="step(-1)" @keydown.right.prevent="step(1)" @close="viewing=false">
       <template v-if="active && viewing">
         <div class="flex flex-wrap gap-2 items-center">
-          <strong class="grow">{{active.entry.app}} · {{active.entry.day}} · {{active.item.time}}</strong>
+          <strong class="grow">{{active.entry.display}} · {{active.entry.app}} · {{active.entry.day}} · {{active.item.time}}</strong>
           <button class="act" :disabled="current===0" @click="step(-1)">← Previous</button>
           <span>{{current+1}} / {{photos.length}}</span>
           <button class="act" :disabled="current===photos.length-1" @click="step(1)">Next →</button>

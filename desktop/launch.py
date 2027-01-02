@@ -61,6 +61,7 @@ def serve(sock, args, root):
     app.include_router(google_auth.router, prefix="/api")
 
     lifecycle = {}
+    show_startup = False
     def reopen():
         nonlocal entry
         entry = "/open/" + secrets.token_urlsafe(32)
@@ -77,7 +78,7 @@ def serve(sock, args, root):
             return Response(status_code=403)
         if request.url.path == entry:
             entry = None
-            target = "/#/dashboard/settings?section=screens" if args.screen_settings else "/#/dashboard"
+            target = "/#/dashboard/settings?section=screens" if args.screen_settings or show_startup else "/#/dashboard"
             if args.screen_context:
                 target = "/#/dashboard/memory?tab=screens"
             if args.accountability:
@@ -169,16 +170,25 @@ def serve(sock, args, root):
     url = origin + entry
 
     def open_when_ready():
-        nonlocal last_seen
+        nonlocal last_seen, show_startup
         while not server.started:
             time.sleep(.1)
         last_seen = time.monotonic()
         if args.headless:
             print(url, flush=True)
         else:
+            if lifecycle:
+                try:
+                    configured = lifecycle["startup"]()
+                    show_startup = args.keep_running and not configured
+                except Exception:
+                    show_startup = True
             window(url, root.parent / "browser")
+        keep_running = args.keep_running and bool(lifecycle)
         while not server.should_exit:
             time.sleep(5)
+            if keep_running and lifecycle["tray_ready"]():
+                continue
             if time.monotonic() - last_seen > 300 and not (lifecycle and lifecycle["active"]()):
                 server.should_exit = True
 
@@ -211,6 +221,8 @@ def main():
     parser.add_argument("--port", type=int, default=48761)
     parser.add_argument("--restore", nargs="?", const="")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--keep-running", action="store_true",
+                        help="Keep scheduled jobs running in the Windows tray after the dashboard closes.")
     parser.add_argument("--screen-settings", action="store_true")
     parser.add_argument("--accountability", action="store_true")
     parser.add_argument("--timeline", action="store_true")
@@ -227,7 +239,7 @@ def main():
         except OSError:
             if not args.headless and args.restore is None and args.port == 48761 and activate_window():
                 return
-            raise SystemExit("SYFU is already open or the port is in use. Quit it in Settings first.")
+            raise SystemExit("SYFU is already running or the port is in use. Choose Open SYFU from the tray.")
         if args.restore is not None:
             source = args.restore or input("Path to trusted SYFU backup ZIP: ").strip().strip('"')
             old = backup.restore(root, source)

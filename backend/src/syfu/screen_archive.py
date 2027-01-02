@@ -187,7 +187,7 @@ class Archive:
         with self.lock:
             counts=dict(self.db.execute("SELECT state,count(*) FROM processing GROUP BY state"))
             last=self.db.execute("SELECT max(utc) FROM captures WHERE state='stored'").fetchone()[0]
-            gaps=[dict(r) for r in self.db.execute("SELECT slot,result FROM ticks WHERE result NOT IN ('Saved','Writing') ORDER BY slot DESC LIMIT 5")]
+            gaps=[dict(r) for r in self.db.execute("SELECT slot,display,result FROM ticks WHERE result NOT IN ('Saved','Writing') ORDER BY slot DESC LIMIT 5")]
             return dict(last=last,counts=counts,gaps=gaps)
 
 
@@ -242,14 +242,14 @@ class Archive:
                         db.execute("DELETE FROM sessions WHERE id=?", (key,))
                 db.execute("UPDATE deletions SET purged=1 WHERE purged=0")
 
-    def settings(self):
+    def settings(self,section=1):
         with self.lock:
-            row = self.db.execute("SELECT value FROM settings WHERE id=1").fetchone()
+            row = self.db.execute("SELECT value FROM settings WHERE id=?",(section,)).fetchone()
             return json.loads(row[0]) if row else {}
 
-    def save_settings(self,values):
+    def save_settings(self,values,section=1):
         with self.transaction() as db:
-            db.execute("INSERT OR REPLACE INTO settings VALUES(1,?)",(json.dumps(values),))
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(section,json.dumps(values)))
 
     def usage(self):
         with self.lock:
@@ -258,9 +258,9 @@ class Archive:
             return dict(free=free,used=used,reserve=RESERVE,low=free<RESERVE+128*1024**2,
                         count=self.db.execute("SELECT count(*) FROM captures").fetchone()[0])
 
-    def save(self,image,display,app,eligible,slot=None):
+    def save(self,image,display,app,eligible,slot=None,captured_at=None):
         key = uuid4().hex
-        now = datetime.now().astimezone()
+        now = captured_at or datetime.now().astimezone()
         data = {}
         for ext in (".frame",".thumb"):
             buf = io.BytesIO()

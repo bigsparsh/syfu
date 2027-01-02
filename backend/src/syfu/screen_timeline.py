@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class Filters(BaseModel):
     query: str = Field(default="",max_length=180)
+    display: str = Field(default="",max_length=100)
     app: str = Field(default="",max_length=512)
     first: date | None = None
     last: date | None = None
@@ -33,10 +34,13 @@ def timeline(archive, filters):
             WHERE result NOT IN ('Saved','Writing')""").fetchall()
     terms = filters.query.casefold().split()
     apps = sorted({f["app"] for f in frames},key=str.casefold)
+    displays = sorted({r["display"] for r in [*frames,*gaps]})
     events = []
     matches = skipped = 0
     previous = None
     for row in sorted([*frames,*gaps],key=lambda r:r["utc"],reverse=not filters.oldest):
+        if filters.display and filters.display!=row["display"]:
+            continue
         gap = "result" in row.keys()
         utc = row["utc"]
         offset = (int(datetime.fromtimestamp(utc/1000).astimezone().utcoffset().total_seconds()/60)
@@ -80,4 +84,4 @@ def timeline(archive, filters):
     pages = max(1,(len(events)+size-1)//size)
     page = min(filters.page,pages-1)
     return dict(events=events[page*size:(page+1)*size],page=page,pages=pages,
-                matches=matches,skipped=skipped,total=len(frames),apps=apps)
+                matches=matches,skipped=skipped,total=len(frames),apps=apps,displays=displays)

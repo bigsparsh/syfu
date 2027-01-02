@@ -159,7 +159,7 @@ def report(archive,day,week,enabled):
     by_day = plans(days)
     start = int(datetime.combine(first,datetime.min.time(),timezone.utc).timestamp()*1000)
     with archive.lock:
-        rows = archive.db.execute("""SELECT c.id,c.utc,c.offset_minutes,c.slot,c.app,
+        rows = archive.db.execute("""SELECT c.id,c.utc,c.offset_minutes,c.slot,c.app,c.display,
             s.summary,p.state AS progress,r.decision,r.target FROM captures c
             LEFT JOIN summaries s ON s.capture=c.id LEFT JOIN processing p ON p.capture=c.id
             LEFT JOIN alignment_reviews r ON r.capture=c.id
@@ -189,12 +189,17 @@ def report(archive,day,week,enabled):
             if not manual:
                 for m in range(clock-clock%5,clock-clock%5+5):
                     if m in planned:
-                        buckets[m]=state
-            evidence.append(dict(id=row["id"],time=stamp.strftime("%H:%M:%S"),app=row["app"],
+                        buckets.setdefault(m,set()).add(state)
+            evidence.append(dict(id=row["id"],time=stamp.strftime("%H:%M:%S"),app=row["app"],display=row["display"],
                                  manual=manual,summary=row["summary"] or "",state=state,
                                  key=key,reason=reason,confidence=confidence,
                                  decision=row["decision"] or "auto",target=row["target"] or ""))
-        minutes = {k:list(buckets.values()).count(k) for k in counts}
+        # A minute belongs to one time interval, even with simultaneous displays.
+        minutes = dict.fromkeys(counts,0)
+        for outcomes in buckets.values():
+            included = outcomes - {"exclude"}
+            result = "exclude" if not included else next(iter(included)) if len(included)==1 else "unknown"
+            minutes[result]+=1
         minutes.update(planned=len(planned),missing=len(planned)-len(buckets))
         choices = [dict(id=p["id"],title=p["title"],kind=p["kind"],hits=p["hits"],
                         hours=[f"{a//60:02}:{a%60:02}–{b//60:02}:{b%60:02}" for a,b in p["windows"]])

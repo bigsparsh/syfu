@@ -4,7 +4,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { handle } from '../../lib/pointsApi'
 type Info = {
   status:string; enabled:boolean; automatic:boolean; next:number|null; last:number|null
-  counts:Record<string,number>; gaps:{slot:number;result:string}[]
+  counts:Record<string,number>; gaps:{slot:number;display:string;result:string}[]
 }
 const info=ref<Info>()
 const error=ref('')
@@ -38,7 +38,7 @@ const date=(ms:number)=>new Date(ms).toLocaleString()
         <p>Last saved &middot; {{ info.last ? date(info.last) : 'No images yet' }}</p>
         <details v-if="info.gaps.length">
           <summary class="cursor-pointer">Recent skipped or failed captures</summary>
-          <p v-for="gap in info.gaps" :key="gap.slot">{{ date(gap.slot*1000) }} &middot; {{ gap.result }}</p>
+          <p v-for="gap in info.gaps" :key="gap.display+gap.slot">{{ date(gap.slot*1000) }} &middot; {{ gap.display }} · {{ gap.result }}</p>
         </details>
         <div class="flex items-center flex-wrap gap-2">
           <RouterLink class="act" to="/dashboard/settings?section=screens">Screen privacy</RouterLink>

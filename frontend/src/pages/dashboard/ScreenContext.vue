@@ -30,7 +30,7 @@ async function refresh(){
 }
 async function action(name:string){
   if(busy.value)return
-  if(name==='start' && !confirm('Process existing and new screenshots using Windows OCR and Qwen on this computer? Daily summaries and evidence IDs are saved as plaintext Markdown in a separate local folder. Processing stops when SYFU quits.'))return
+  if(name==='start' && !confirm('Process existing and new screenshots using Windows OCR and Qwen on this computer? Daily summaries and evidence IDs are saved as plaintext Markdown in a separate local folder. Processing resumes at launch only if enabled in Screen privacy.'))return
   busy.value=true
   try{
     await handle(await fetch(base+(name==='folder'?'/context-folder':'/processing/'+name),{method:'POST'}))

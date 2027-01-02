@@ -1,4 +1,4 @@
-"""Explicit desktop-only screen sessions. Automatic sessions require explicit tray consent."""
+"""Desktop screen sessions with separate local startup preferences."""
 import secrets
 import threading
 import time
@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from syfu import screen_windows as windows
 from syfu.screen_archive import Archive
@@ -17,12 +17,31 @@ from syfu.screen_context import Processor, grouped
 
 
 class Preferences(BaseModel):
-    display: str = Field(default="",max_length=100)
+    displays: list[str] = Field(default_factory=list,max_length=64)
+    always: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def upgrade(cls, data):
+        if not isinstance(data,dict):
+            return data
+        values = dict(data)
+        if "displays" not in values and values.get("display"):
+            values["displays"] = [values.pop("display")]
+        if "always" not in values and "start" in values:
+            values["always"] = values["start"]==values.get("end")
+        return values
+
     start: str = Field(default="09:00",pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     end: str = Field(default="18:00",pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     blocked: list[str] = Field(default_factory=lambda:["1password.exe","bitwarden.exe","keepass.exe",
         "keepassxc.exe","credentialuibroker.exe","lockapp.exe"],max_length=100)
     days: int = Field(default=0,ge=0,le=3650)
+
+
+class Startup(BaseModel):
+    capture: bool = False
+    ocr: bool = False
 
 
 class Scope(BaseModel):
@@ -39,6 +58,8 @@ class Controller:
         self.processor = Processor(self.archive)
         self.archive.on_remove = self.processor.sync
         self.settings = Preferences(**self.archive.settings())
+        self.startup = Startup(**self.archive.settings(2))
+        self.startup_warning = ""
         self.enabled = False
         self.until = 0
         self.epoch = 0
@@ -51,7 +72,7 @@ class Controller:
         self.taking = threading.Lock()
         self.reopen = reopen
         self.quit_app = quit_app
-        self.lease = None
+        self.leases = []
         self.next_slot = None
         self.tray = windows.Tray(self)
         threading.Thread(target=self.collect,daemon=True,name="screen-collector").start()
@@ -61,7 +82,7 @@ class Controller:
         return self.archive_open or bool(self.viewers)
 
     def schedule(self):
-        if not self.lease or self.viewing or self.until>=253402300799:
+        if not self.leases or self.until>=253402300799:
             return None
         slot=max(self.next_slot, int(self.until+299.999)//300*300)
         for t in range(slot,slot+90000,300):
@@ -71,7 +92,7 @@ class Controller:
 
     def jobs(self):
         with self.guard:
-            return dict(self.archive.jobs(),processing=self.processor.status(),automatic=bool(self.lease),status=self.indicator(),
+            return dict(self.archive.jobs(),processing=self.processor.status(),automatic=bool(self.leases),status=self.indicator(),
                         next=self.schedule(),enabled=self.enabled)
 
     def collect(self):
@@ -79,7 +100,7 @@ class Controller:
             time.sleep(.5)
             try:
                 with self.guard:
-                    if not self.lease:
+                    if not self.leases:
                         continue
                     now=time.time()
                     if now<self.next_slot:
@@ -90,24 +111,23 @@ class Controller:
                     missed=(slot-self.next_slot)//300
                     first=self.next_slot
                     self.next_slot=slot+300
-                    display=self.settings.display
+                    displays=self.settings.displays
                     epoch=self.epoch
                     reason=None
                     if not self.eligible(epoch):
                         reason=self.indicator()
                     elif now-slot>3:
                         reason="Late wake or clock change"
-                if missed:
-                    self.archive.tick(first,display,f"Sleep or clock change · {missed} missed")
-                if not self.archive.tick(slot,display,"Writing"):
-                    continue
-                if not reason:
-                    try:
-                        self.capture(slot,epoch)
-                    except HTTPException as exc:
-                        reason=exc.detail
-                if reason:
-                    self.archive.tick(slot,display,reason)
+                pending = []
+                for display in displays:
+                    if missed:
+                        self.archive.tick(first,display,f"Sleep or clock change - {missed} missed")
+                    if self.archive.tick(slot,display,"Writing"):
+                        pending.append(display)
+                if pending:
+                    failures = dict.fromkeys(pending,reason) if reason else self.capture(pending,epoch,slot)
+                    for display,detail in failures.items():
+                        self.archive.tick(slot,display,detail)
             except Exception:
                 self.pause()
 
@@ -115,13 +135,11 @@ class Controller:
     def indicator(self):
         if not self.enabled:
             return "Capture off"
-        if self.viewing:
-            return "Archive open - paused"
         if self.until > time.time():
             return "Capture paused"
         if not self.in_hours():
             return "Outside hours"
-        return "Every 5 minutes" if self.lease else "Capture enabled"
+        return "Every 5 minutes" if self.leases else "Capture enabled"
 
     def notify(self):
         tray = getattr(self,"tray",None)
@@ -133,6 +151,8 @@ class Controller:
                 self.stop()
 
     def in_hours(self,stamp=None):
+        if self.settings.always:
+            return True
         start,end = self.settings.start,self.settings.end
         now = datetime.fromtimestamp(time.time() if stamp is None else stamp).strftime("%H:%M")
         return start <= now < end if start < end else now >= start or now < end
@@ -147,9 +167,9 @@ class Controller:
         with self.guard:
             self.epoch += 1
             self.enabled = False
-            if self.lease:
-                self.lease.Close()
-                self.lease = None
+            for handle in self.leases:
+                handle.Close()
+            self.leases.clear()
             self.next_slot = None
             self.until = 0
             self.notify()
@@ -160,47 +180,106 @@ class Controller:
             self.pause()
         with self.guard:
             return dict(settings=self.settings.model_dump(),displays=windows.monitors(),
-                    storage=usage,automatic=bool(self.lease),next=self.schedule(),enabled=self.enabled,until=self.until,viewing=self.archive_open,
+                    startup=self.startup.model_dump(),startup_warning=self.startup_warning,
+                    processing=self.processor.active,
+                    storage=usage,automatic=bool(self.leases),next=self.schedule(),enabled=self.enabled,until=self.until,viewing=self.archive_open,
                     status=self.indicator(),ready=self.tray.ready.is_set())
 
     def eligible(self,epoch):
         return (self.enabled and self.epoch==epoch and self.tray.ready.is_set()
-                and not self.viewing and self.until <= time.time() and self.in_hours())
+                and self.until <= time.time() and self.in_hours())
 
-    def capture(self,slot=None,epoch=None):
-        if not self.taking.acquire(False):
-            raise HTTPException(409,"Capture already in progress.")
+    def start_automatic(self):
+        if not self.settings.displays:
+            raise HTTPException(409,"Save at least one monitor first.")
+        if not self.tray.ready.is_set() or self.archive.usage()["low"]:
+            raise HTTPException(409,"Check the tray and free disk space.")
+        self.acquire_displays()
+        self.epoch += 1
+        self.next_slot = (int(time.time())//300+1)*300
+        self.enabled = True
+        self.notify()
+
+    def start_saved(self):
+        with self.guard:
+            warnings = []
+            if self.startup.capture and not self.enabled:
+                try:
+                    self.start_automatic()
+                except Exception:
+                    warnings.append("Automatic capture could not start. Check your monitors, storage and tray.")
+            if self.startup.ocr and not self.processor.active:
+                try:
+                    if not self.tray.ready.is_set() or self.archive.usage()["low"]:
+                        raise RuntimeError()
+                    self.processor.control("start")
+                    if not self.processor.active:
+                        raise RuntimeError()
+                except Exception:
+                    warnings.append("Local OCR could not start. Check Screen context and storage.")
+            self.startup_warning = " ".join(warnings)
+            self.notify()
+
+    def acquire_displays(self):
+        handles = []
         try:
-            if epoch is None:
-                epoch = self.epoch
-            if not self.eligible(epoch):
-                raise HTTPException(409,"Start a session during allowed hours and close the archive.")
+            for display in self.settings.displays:
+                handle = windows.display_lease(display)
+                if not handle:
+                    raise HTTPException(409,"A selected monitor is already in use.")
+                handles.append(handle)
+        except Exception:
+            for handle in handles:
+                handle.Close()
+            raise
+        self.leases = handles
+
+    def capture(self,displays,epoch,slot=None):
+        if not self.taking.acquire(False):
+            return dict.fromkeys(displays,"Another capture is in progress.")
+        frames = []
+        failures = {}
+        try:
+            pref = self.settings
             if self.archive.usage()["low"]:
                 self.pause()
-                raise HTTPException(409,"Capture paused to protect free disk space.")
-            pref = self.settings
-            def check():
-                return windows.inspect(pref.display,pref.blocked) if self.eligible(epoch) else None
-            before = check()
-            if not before:
-                raise HTTPException(409,"Display unavailable, locked, excluded or unable to verify all visible apps.")
-            if not self.eligible(epoch):
-                raise HTTPException(409,"Capture cancelled.")
-            if slot and not 0<=time.time()-slot<=4:
-                raise HTTPException(409,"Missed capture window.")
-            image = windows.grab(before[0])
-            try:
-                if not self.eligible(epoch):
-                    raise HTTPException(409,"Capture cancelled.")
-                return self.archive.save(image,pref.display,before[1],lambda:check()==before,str(slot) if slot else None)
-            finally:
-                image.close()
-        except HTTPException:
-            raise
-        except Exception:
-            self.pause()
-            raise HTTPException(409,"Capture paused. Check Windows permissions, display and storage.") from None
+                return dict.fromkeys(displays,"Capture paused to protect free disk space.")
+
+            def inspect(display):
+                return windows.inspect(display,pref.blocked) if self.eligible(epoch) else None
+
+            # Grab each eligible display before spending time encoding PNGs.
+            for display in displays:
+                try:
+                    before = inspect(display)
+                    if not before:
+                        failures[display]="Unavailable, locked, excluded or outside capture hours."
+                        continue
+                    if not self.eligible(epoch) or (slot and not 0<=time.time()-slot<=4):
+                        failures[display]="Cancelled or missed capture window."
+                        continue
+                    stamp = datetime.now().astimezone()
+                    image = windows.grab(before[0])
+                    frames.append((display,before,image,stamp))
+                    if inspect(display)!=before:
+                        failures[display]="Screen changed during capture."
+                except Exception:
+                    failures[display]="Unable to verify or capture this display."
+            for display,before,image,stamp in frames:
+                if display in failures:
+                    continue
+                try:
+                    self.archive.save(image,display,before[1],
+                        lambda:inspect(display)==before,str(slot) if slot else None,stamp)
+                except HTTPException as exc:
+                    failures[display]=exc.detail
+                except Exception:
+                    self.pause()
+                    failures[display]="Capture paused. Check storage and Windows permissions."
+            return failures
         finally:
+            for _,_,image,_ in frames:
+                image.close()
             self.taking.release()
 
     def expire(self):
@@ -225,13 +304,40 @@ def routes(root,reopen,quit_app,lifecycle):
                     raise HTTPException(503,"Cannot open the private archive. Check Windows account and disk permissions.") from None
         return current
 
-    lifecycle["active"] = lambda: bool(current and current.enabled and current.lease)
+    lifecycle["active"] = lambda: bool(current and current.enabled and current.leases)
+    def tray_available():
+        try:
+            return service().tray.ready.wait(5)
+        except HTTPException:
+            return False
+
+    def startup():
+        if not tray_available():
+            return False
+        c = service()
+        c.start_saved()
+        return bool(c.archive.settings(2)) and not c.startup_warning
+
+    lifecycle["startup"] = startup
+    lifecycle["tray_available"] = tray_available
+    lifecycle["tray_ready"] = lambda: bool(current and current.tray.ready.is_set())
     def shutdown():
         if current:
             current.stop()
             current.processor.control("pause")
 
     lifecycle["stop"] = shutdown
+
+    @router.put("/startup")
+    def configure_startup(preference: Startup):
+        c = service()
+        with c.guard:
+            if preference.capture and not c.settings.displays:
+                raise HTTPException(422,"Save the monitors to capture first.")
+            c.archive.save_settings(preference.model_dump(),2)
+            c.startup = preference
+            c.startup_warning = ""
+        return c.state()
 
     @router.post("/processing/{action}")
     def processing(action: Literal["start","pause","retry"]):
@@ -282,8 +388,15 @@ def routes(root,reopen,quit_app,lifecycle):
 
     @router.get("/indicator")
     def indicator():
-        return {"enabled":bool(current and current.enabled),
-                "status":current.indicator() if current else "Capture off"}
+        if not current:
+            return {"enabled":False,"status":"Capture off"}
+        status = current.indicator()
+        if current.processor.active:
+            status += " / Local OCR on"
+        if current.startup_warning:
+            status += " / Check startup settings"
+        return {"enabled":bool(current.enabled or current.processor.active or current.startup_warning),
+                "status":status}
 
     @router.get("")
     def status():
@@ -293,8 +406,11 @@ def routes(root,reopen,quit_app,lifecycle):
     def save(pref: Preferences):
         c = service()
         import re
-        if pref.display not in [m["id"] for m in windows.monitors()]:
-            raise HTTPException(422,"Select an available monitor.")
+        pref.displays = list(dict.fromkeys(pref.displays))
+        if not pref.displays or not set(pref.displays).issubset(m["id"] for m in windows.monitors()):
+            raise HTTPException(422,"Select connected monitors and remove unavailable displays.")
+        if not pref.always and pref.start==pref.end:
+            raise HTTPException(422,"Choose different hours or turn on Capture always.")
         pref.blocked = sorted(set(app.strip().lower() for app in pref.blocked if app.strip()))
         if any(not re.fullmatch(r"[\w .()+-]{1,120}\.exe",app) for app in pref.blocked):
             raise HTTPException(422,"Use executable names such as firefox.exe.")
@@ -311,27 +427,28 @@ def routes(root,reopen,quit_app,lifecycle):
                 until: int | None = None):
         c = service()
         if action == "capture":
-            c.capture()
-            return c.state()
+            with c.guard:
+                displays,epoch = c.settings.displays,c.epoch
+            failures = c.capture(displays,epoch)
+            return dict(c.state(),saved=len(displays)-len(failures),skipped=failures)
         with c.guard:
             if action in ("auto","start","resume"):
                 if c.enabled and action!="resume":
                     raise HTTPException(409,"Stop the current session first.")
                 if action=="resume" and not c.enabled:
                     raise HTTPException(409,"Start a new session first.")
-                if not c.tray.ready.is_set() or c.viewing or c.archive.usage()["low"]:
-                    raise HTTPException(409,"Close the archive and check storage, tray and shortcut availability.")
-                if c.settings.display not in [m["id"] for m in windows.monitors()]:
-                    raise HTTPException(409,"Save a connected monitor first.")
-                c.epoch += 1
-                c.until = 0
+                if not c.tray.ready.is_set() or c.archive.usage()["low"]:
+                    raise HTTPException(409,"Check storage, tray and shortcut availability.")
+                if not set(c.settings.displays).intersection(m["id"] for m in windows.monitors()):
+                    raise HTTPException(409,"Connect a selected monitor or save a different selection.")
                 if action=="auto":
-                    c.lease=windows.display_lease(c.settings.display)
-                    if not c.lease:
-                        raise HTTPException(409,"This monitor is already in use.")
-                if c.lease:
-                    c.next_slot=(int(time.time())//300+1)*300
-                c.enabled = True
+                    c.start_automatic()
+                else:
+                    c.epoch += 1
+                    if c.leases:
+                        c.next_slot=(int(time.time())//300+1)*300
+                    c.enabled = True
+                c.until = 0
             elif action=="pause":
                 if until is not None and not time.time()<until<253402300799:
                     raise HTTPException(422,"Choose a future time.")
@@ -339,7 +456,6 @@ def routes(root,reopen,quit_app,lifecycle):
             elif action=="stop":
                 c.stop()
             else:
-                c.epoch += 1
                 c.archive_open = action=="view"
             c.notify()
         return c.state()
@@ -367,8 +483,6 @@ def routes(root,reopen,quit_app,lifecycle):
         c = service()
         with c.guard:
             c.viewers.add(viewer)
-            c.epoch += 1
-            c.notify()
             return {"opened":True}
 
     @router.post("/timeline/{viewer}/close")
@@ -376,7 +490,6 @@ def routes(root,reopen,quit_app,lifecycle):
         c = service()
         with c.guard:
             c.viewers.discard(viewer)
-            c.notify()
             return {"closed":True}
 
     @router.post("/timeline/{viewer}")

@@ -7,7 +7,7 @@ import { today, useWorkspace } from '../../lib/workspace'
 type State='aligned'|'off'|'unknown'|'exclude'
 type Counts=Record<State,number>
 type Plan={id:string;title:string;kind:string;hours:string[];hits:number}
-type Sample={id:string;time:string;app:string;manual:boolean;summary:string;state:State;key:string;reason:string;confidence:string;decision:string;target:string}
+type Sample={id:string;time:string;display:string;app:string;manual:boolean;summary:string;state:State;key:string;reason:string;confidence:string;decision:string;target:string}
 type Day={day:string;minutes:Counts & {planned:number;missing:number};plans:Plan[];evidence:Sample[]}
 type Report={enabled:boolean;counts:Counts;score:number|null;days:Day[]}
 const route=useRoute(), router=useRouter()
@@ -137,7 +137,7 @@ onUnmounted(()=>{request++;window.clearInterval(timer);window.removeEventListene
           <div class="grid gap-2 mt-3">
             <p>Alignment divides matched samples by matches plus off-plan samples you confirm. Manual screenshots count as samples. A high score with limited coverage may be misleading.</p>
             <p>Local matching compares summary terms with titles, descriptions and points. It needs a title match plus another shared term or a distinctive term inside a scheduled window. Weak or tied matches stay unresolved. Every sample counts once.</p>
-            <p>Time estimates use five-minute automatic samples inside elapsed fixed slots. Overlapping slots count once. Manual captures, flexible quarters and missing samples add no estimated time. Screen activity cannot establish completion.</p>
+            <p>Time estimates use five-minute automatic samples inside elapsed fixed slots. Overlapping slots and simultaneous displays count once. Conflicting display results leave time unresolved. Each screenshot still counts separately in sample totals. Manual captures, flexible quarters and missing samples add no estimated time. Screen activity cannot establish completion.</p>
             <p>Plans use current dates and assignments. Agendas apply from creation to the end of their calendar week, month or year. Scoring resets on restart. Corrections remain in the encrypted archive until reset or the image is deleted. Nothing here is sent to Gemini or written to your tasks.</p>
           </div>
         </details>
@@ -166,7 +166,7 @@ onUnmounted(()=>{request++;window.clearInterval(timer);window.removeEventListene
         <article v-for="{e,d} in rows.slice(page*20,page*20+20)" :key="e.id" class="sample">
           <div>
             <small>{{d.day}} · {{e.time}} {{e.manual?'· Manual':''}}</small>
-            <p>{{e.app}}</p>
+            <p>{{e.app}} · {{e.display}}</p>
             <RouterLink class="text-accent" :to="{path:'/dashboard/timeline',query:{evidence:e.id}}">View screenshot →</RouterLink>
           </div>
           <div class="grid gap-1">

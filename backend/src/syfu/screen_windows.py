@@ -128,7 +128,7 @@ class Tray:
         self.thread.start()
 
     def update(self,add=False):
-        text = self.controller.indicator()
+        text = self.controller.indicator() + (" / OCR on" if self.controller.processor.active else "")
         icon = gui.LoadIcon(0,wc.IDI_WARNING if self.controller.enabled else wc.IDI_APPLICATION)
         gui.Shell_NotifyIcon(gui.NIM_ADD if add else gui.NIM_MODIFY,
             (self.hwnd,1,gui.NIF_ICON|gui.NIF_MESSAGE|gui.NIF_TIP,wc.WM_USER+1,icon,
@@ -143,6 +143,8 @@ class Tray:
             gui.AppendMenu(menu,0,1,"Pause until resumed   Ctrl+Alt+F10")
             gui.AppendMenu(menu,0,2,"Pause for 15 minutes")
             gui.AppendMenu(menu,0,3,"Stop screen capture")
+            if self.controller.processor.active:
+                gui.AppendMenu(menu,0,6,"Pause local OCR")
             gui.AppendMenu(menu,0,4,"Open SYFU")
             gui.AppendMenu(menu,0,5,"Quit SYFU and stop capture")
             gui.SetForegroundWindow(hwnd)
@@ -163,6 +165,9 @@ class Tray:
             self.controller.reopen()
         elif w==5:
             self.controller.quit_app()
+        elif w==6:
+            self.controller.processor.control("pause")
+            self.controller.notify()
         return 0
 
     def restart(self,*args):
