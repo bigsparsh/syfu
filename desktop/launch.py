@@ -79,8 +79,16 @@ def serve(sock, args, root):
         if request.url.path == entry:
             entry = None
             target = "/#/dashboard/settings?section=screens" if args.screen_settings or show_startup else "/#/dashboard"
+            if args.sessions:
+                target = "/#/dashboard/timeline?view=sessions"
             if args.screen_context:
                 target = "/#/dashboard/memory?tab=screens"
+            if args.jobs:
+                target = "/#/dashboard/jobs"
+            if args.insights:
+                target = "/#/dashboard/memory?tab=insights"
+            if args.behavior:
+                target = "/#/dashboard/analytics?tab=behavior"
             if args.accountability:
                 target = "/#/dashboard/analytics?tab=accountability"
             response = RedirectResponse("/#/dashboard/timeline" if args.timeline else target)
@@ -179,7 +187,7 @@ def serve(sock, args, root):
         else:
             if lifecycle:
                 try:
-                    configured = lifecycle["startup"]()
+                    configured = lifecycle["startup"](args.index_screen_text)
                     show_startup = args.keep_running and not configured
                 except Exception:
                     show_startup = True
@@ -224,7 +232,12 @@ def main():
     parser.add_argument("--keep-running", action="store_true",
                         help="Keep scheduled jobs running in the Windows tray after the dashboard closes.")
     parser.add_argument("--screen-settings", action="store_true")
+    parser.add_argument("--jobs", action="store_true")
+    parser.add_argument("--insights", action="store_true")
+    parser.add_argument("--behavior", action="store_true")
     parser.add_argument("--accountability", action="store_true")
+    parser.add_argument("--sessions", action="store_true")
+    parser.add_argument("--index-screen-text", action="store_true", help="Enable local raw OCR storage and queue existing screenshots")
     parser.add_argument("--timeline", action="store_true")
     parser.add_argument("--screen-context", action="store_true")
     args = parser.parse_args()

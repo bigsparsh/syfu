@@ -1,4 +1,4 @@
-"""Screen-specific OCR. Text stays transient, labels come from a fixed dictionary."""
+"""Screen-specific OCR. Optional private text retention is handled by the screen processor."""
 import io
 import re
 
@@ -9,7 +9,7 @@ from syfu.mail_ocr import recognize
 
 def regions(data, allowed):
     """Split wide desktops before scaling so text from separate windows stays legible."""
-    with Image.open(io.BytesIO(data),formats=["PNG"]) as frame:
+    with Image.open(io.BytesIO(data),formats=["PNG","WEBP"]) as frame:
         gray = frame.convert("L")
     width,height = gray.size
     cols = max((width+1599)//1600, 2 if width>=1280 and width>=height*1.4 else 1)
@@ -24,8 +24,14 @@ def regions(data, allowed):
             text = recognize(tile)
             if len(text.strip())<24 and allowed():
                 alternate = recognize(ImageOps.invert(tile))
-                if len(alternate)>len(text):
+                if sum(c.isalnum() for c in alternate)>sum(c.isalnum() for c in text):
                     text = alternate
+            if len(text.strip())<24 and allowed() and max(tile.size)<=1600:
+                # Small labels can fall below the recognizer's minimum character height.
+                enlarged = tile.resize((tile.width*2,tile.height*2),Image.Resampling.LANCZOS)
+                alternative = recognize(ImageOps.autocontrast(enlarged))
+                if sum(c.isalnum() for c in alternative)>sum(c.isalnum() for c in text):
+                    text = alternative
             yield text
     if rows*cols>1 and allowed():
         # Full-width lines that crossed a tile edge may contain the only useful context.
@@ -60,12 +66,43 @@ def interface(panes):
     def hits(*patterns):
         return sum(bool(re.search(pattern,text)) for pattern in patterns)
 
+    # Distinguish an assistant discussing the interface from the interface itself.
+    chat = (hits(r"\bcodex\b",r"\bchatgpt\b") and
+            hits(r"\bnew chat\b",r"\brecents\b",r"\bworked for\b",r"\bfollow.up\b")>=2)
+    settings = hits(r"\bappearance\b",r"\bgeneral\b",r"google accounts",r"backup",r"screen privacy")>=4
+    if chat:
+        app = "Codex" if re.search(r"\bcodex\b",text) else "ChatGPT"
+        topics = []
+        if hits(r"\btimeline\b",r"gallery",r"thumbnails?",r"search screenshots")>=2:
+            topics.append("the screenshot timeline")
+        if hits(r"\bocr\b",r"local processing",r"memory summar")>=1:
+            topics.append("local OCR")
+        if hits(r"screenshots?",r"capture",r"monitors?",r"displays?")>=2:
+            topics.append("screen capture")
+        if "accountability" in text:
+            topics.append("accountability")
+        result = f"A {app} conversation"
+        if topics:
+            result += " about "+listing(topics[:3])
+        if settings and "capture boundaries" in text:
+            result += " alongside screen privacy settings"
+        return result+"."
+    if hits(r"\bleet\s*code\b",r"\bhackerrank\b",r"\bcodeforces\b") and hits(
+            r"\bsubmissions?\b",r"\btest\s*cases?\b",r"\bconstraints\b",r"\brun code\b",
+            r"\baccepted\b",r"\bsubmit\b",r"\bsolutions\b")>=2:
+        return "A coding practice problem with solution or test case controls."
+    if "daily observations" in text and "screen context" in text:
+        return "Reviewing daily screen observations in SYFU memory."
     if hits(r"screenshot timeline",r"private archive",r"search (?:archive|screenshots)",
             r"show on timeline",r"group repeats",r"all monitors")>=2:
         return "Browsing the screenshot timeline and saved captures."
     if hits(r"capture boundaries",r"excluded windows applications",r"save capture settings",
             r"capture always",r"start manual session",r"keep for how many days")>=2:
         return "Reviewing screen capture and privacy settings."
+    if settings and "syfu" in text:
+        if "preferences" in text and "compact" in text:
+            return "Reviewing SYFU workspace preferences and layout options."
+        return "Reviewing SYFU settings."
     media = hits(r"\bsubscri(?:be|bed|bers)\b",r"\bviews\b",r"\bshare\b",r"\bcomments\b",
                  r"\bremix\b",r"\bup next\b",r"\bwatch later\b",r"\bshorts\b",r"\bautoplay\b",
                  r"\b\d+ (?:hours?|days?|months?|years?) ago\b")

@@ -76,14 +76,41 @@ def process_name(hwnd):
         handle.Close()
 
 
+class LastInput(ct.Structure):
+    _fields_ = [("size",ct.c_uint32),("tick",ct.c_uint32)]
+
+
+def idle_seconds():
+    info = LastInput(ct.sizeof(LastInput),0)
+    if not user.GetLastInputInfo(ct.byref(info)):
+        return None
+    elapsed = (kernel.GetTickCount()-info.tick) & 0xffffffff
+    return elapsed//1000
+
+
+def focused_display():
+    try:
+        with physical_pixels():
+            hwnd = gui.GetForegroundWindow()
+            if not hwnd or gui.IsIconic(hwnd):
+                return None
+            return api.GetMonitorInfo(api.MonitorFromWindow(hwnd,0))["Device"]
+    except Exception:
+        return None
+
+
+class CaptureSkip(Exception):
+    """Expected privacy or desktop condition, not a collector failure."""
+
+
 def inspect(display,blocked):
     """Deny the entire frame if any overlapping top-level window is uncertain."""
     with physical_pixels():
         if not unlocked():
-            return None
+            raise CaptureSkip("Locked or inactive desktop")
         target = next((m for m in monitors() if m["id"]==display),None)
         if not target:
-            return None
+            raise CaptureSkip("Monitor disconnected")
         left,top,right,bottom = target["bounds"]
         windows = []
         dominant = None
@@ -103,7 +130,9 @@ def inspect(display,blocked):
             windows.append((hwnd,app))
             return True
         gui.EnumWindows(visit,None)
-        if not windows or any(app in blocked for _,app in windows):
+        if any(app in blocked for _,app in windows):
+            raise CaptureSkip("Excluded application visible")
+        if not windows:
             return None
         return target["bounds"],dominant or dict(windows).get(foreground,"Desktop"),tuple(windows)
 
@@ -139,6 +168,15 @@ class Tray:
         gui.Shell_NotifyIcon(gui.NIM_ADD if add else gui.NIM_MODIFY,
             (self.hwnd,1,gui.NIF_ICON|gui.NIF_MESSAGE|gui.NIF_TIP,wc.WM_USER+1,icon,
              "SYFU · "+text+" · Ctrl+Alt+F10 to pause"))
+
+    def alert(self,message):
+        if self.ready.is_set():
+            try:
+                gui.Shell_NotifyIcon(gui.NIM_MODIFY,(self.hwnd,1,0x10,0,0,"",
+                    message[:240],10000,"SYFU screen activity",1))
+            except Exception:
+                # Jobs retains the alert even when Windows suppresses notifications.
+                pass
 
     def menu(self,hwnd,msg,w,l):
         if l not in (wc.WM_RBUTTONUP,wc.WM_LBUTTONUP):

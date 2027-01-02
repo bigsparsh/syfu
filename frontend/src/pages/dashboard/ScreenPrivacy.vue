@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { handle } from '../../lib/pointsApi'
-type Pref = { displays:string[]; always:boolean; start:string; end:string; blocked:string[]; days:number }
+type Pref = { idle_minutes:number; displays:string[]; always:boolean; start:string; end:string; blocked:string[]; days:number }
 type Startup = {capture:boolean;ocr:boolean}
 type State = { startup:Startup; startup_warning:string; processing:boolean; saved?:number; skipped?:Record<string,string>; settings:Pref; displays:{id:string; width:number; height:number; primary:boolean}[]
-  storage:{free:number; used:number; reserve:number; low:boolean; count:number}
+  storage:{gib:number; budget:number; unique:number; saved:number; growth:number; days:number|null; capped:boolean; free:number; used:number; reserve:number; low:boolean; count:number}
   automatic:boolean; next:number|null; enabled:boolean; ready:boolean; viewing:boolean; until:number; status:string }
 type Frame = { display:string; id:string; utc:number; app:string; state:string }
 const base='/api/desktop/screens'
@@ -26,7 +26,17 @@ const offset=ref(0)
 const start=ref(''), end=ref(''), full=ref('')
 let timer:number
 let closed=false
-const size=(n:number)=>n<1048576 ? Math.ceil(n/1024)+' KB' : (n/1048576).toFixed(1)+' MB'
+const budget=ref(0)
+async function saveBudget(){
+  if(busy.value || typeof budget.value!=='number') return
+  busy.value=true
+  try {
+    state.value=await api<State>('/budget','PUT',{gib:budget.value})
+    message.value='Storage limit saved.'
+  } catch(e){message.value=String(e)}
+  finally {busy.value=false}
+}
+const size=(n:number)=>n>=1073741824 ? (n/1073741824).toFixed(2)+' GiB' : n<1048576 ? Math.ceil(n/1024)+' KB' : (n/1048576).toFixed(1)+' MB'
 async function api<T>(path:string,method='GET',data?:unknown) {
   return handle<T>(await fetch(base+path,{method,cache:'no-store',
     headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)}))
@@ -38,6 +48,7 @@ async function load() {
     if(busy.value || closed) return
     state.value=next
     if(!prefs.value) {
+      budget.value=next.storage.gib
       prefs.value={...next.settings,displays:next.settings.displays.length?[...next.settings.displays]:next.displays.slice(0,1).map(m=>m.id)}
       blocked.value=next.settings.blocked.join(', ')
       if(next.viewing) await page(0)
@@ -117,6 +128,22 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
   <section class="planner grid gap-4 min-w-0">
     <p role="status" v-if="message">{{ message }}</p>
     <template v-if="state && prefs">
+      <form class="panel grid gap-3" @submit.prevent="saveBudget">
+        <h2>Screenshot storage</h2>
+        <div class="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
+          <div>Images &amp; previews<br><strong>{{size(state.storage.used)}}</strong></div>
+          <div>Shared copies saved<br><strong>{{size(state.storage.saved)}}</strong></div>
+          <div>Next 30 days<br><strong>{{size(state.storage.growth)}}</strong></div>
+          <div>Estimated time left<br><strong>{{state.storage.low?'Paused':state.storage.days===null?'Collecting data':state.storage.days===0?'Under a day':state.storage.days+' days'}}</strong></div>
+        </div>
+        <progress v-if="state.storage.budget" class="w-full" :max="state.storage.budget" :value="state.storage.used" aria-label="Image storage used"/>
+        <p>{{state.storage.count}} captures &middot; {{state.storage.unique}} image files &middot; {{size(state.storage.free)}} free on disk. Estimates use retained images from up to seven days.</p>
+        <div class="flex flex-wrap items-end gap-3">
+          <label>Image limit (GiB)<input required type="number" min="0" max="1048576" step="0.01" v-model.number="budget"></label>
+          <button class="act primary" :disabled="busy || budget===state.storage.gib">Save limit</button>
+        </div>
+        <p>Use 0 for no limit. Capture pauses before exceeding the limit. No images are deleted by this setting. The disk reserve still applies.</p>
+      </form>
       <section class="panel grid gap-3">
         <h2>When SYFU starts</h2>
         <p>Includes Windows sign-in. Capture saves a separate screenshot every five minutes on
@@ -147,7 +174,7 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
         <p v-if="state.automatic" class="text-accent">{{ state.next ? 'Next scheduled check - '+new Date(state.next*1000).toLocaleString() : 'Schedule paused' }}</p>
         <p v-if="changed">Save your monitor and schedule changes before starting a new session.</p>
         <p v-if="!state.ready">Waiting for the Windows tray and Ctrl+Alt+F10 shortcut. If unavailable, check shortcut conflicts.</p>
-        <p v-if="state.storage.low" role="alert">Low disk space. Free space before resuming.</p>
+        <p v-if="state.storage.low" role="alert">{{state.storage.capped?'Image limit reached. Increase the limit or free archive space before resuming.':'Low disk space. Free space before resuming.'}}</p>
         <div class="flex flex-wrap gap-2">
           <template v-if="!state.enabled">
             <button class="act primary" :disabled="busy || !state.ready || changed || !state.settings.displays.length || state.storage.low" @click="run('auto')">Start every 5 minutes</button>
@@ -192,6 +219,8 @@ onUnmounted(()=>{closed=true;window.clearInterval(timer)
         <small v-else>Local time. Overnight ranges are supported.</small>
         <label>Excluded Windows applications<textarea rows="3" v-model="blocked" placeholder="Example.exe, AnotherApp.exe"></textarea></label>
         <small>Skip the whole image if a listed app overlaps this monitor. Use executable names separated by commas. Exclusions cannot detect individual browser tabs or all sensitive content.</small>
+        <label>Idle after (minutes)<input type="number" min="1" max="120" required v-model.number="prefs.idle_minutes"></label>
+        <small>Uses time since Windows last received input. No keystrokes are recorded. Captures continue while idle and remain unscored unless reviewed.</small>
         <label>Keep for how many days?<input type="number" required min="0" max="3650" v-model.number="prefs.days"></label>
         <small>0 keeps all images. Saving stops the session. Start again to apply your changes.</small>
         <button class="act justify-self-start" :disabled="busy || !prefs.displays.length || !!offline.length || (!prefs.always && prefs.start===prefs.end)">Save capture settings</button>

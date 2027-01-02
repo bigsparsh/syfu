@@ -1,18 +1,26 @@
 <script setup lang="ts">
+import ScreenshotDetails from './ScreenshotDetails.vue'
 import { nextTick, computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import { useRoute } from 'vue-router'
+import ActivitySessions from './ActivitySessions.vue'
 import Filmstrip from './Filmstrip.vue'
 import Icon from '../../components/Icon.vue'
 
 type Sample = {id:string; time:string; utc:number}
-type Entry = {day:string; app:string; display:string; mode:string; state:string; summary:string; items:Sample[]}
-type Results = {events:Entry[]; displays:string[]; apps:string[]; pages:number; page:number; total:number; matches:number; skipped:number}
-const defaults=()=>({query:'',display:'',app:'',first:'',last:'',start:'',end:'',status:'',grouped:true,oldest:false})
+type Entry = {starred:boolean;note:string;confidence?:string;source?:string;reason?:string;day:string; app:string; display:string; mode:string; state:string; summary:string; items:Sample[]}
+type Results = {terms:string[];hints:string[];textEnabled:boolean;indexed:number;pending:number;failed:number;events:Entry[]; displays:string[]; apps:string[]; pages:number; page:number; total:number; matches:number; skipped:number}
+const defaults=()=>({natural:true,ocr:true,scope:'all',marked:'',query:'',display:'',app:'',first:'',last:'',start:'',end:'',status:'',grouped:true,oldest:false})
 const filters=reactive(defaults())
-const evidence=useRoute().query.evidence
+const route=useRoute()
+const evidence=route.query.evidence
+if(route.query.review==='1')filters.status='review'
+const options=ref<Record<string,string>>({})
+const correction=ref('')
+const saving=ref(false)
 if(typeof evidence==='string' && /^[a-f0-9]{32}$/.test(evidence)) filters.query=evidence
-const mode=ref<'timeline'|'search'>(filters.query?'search':'timeline')
+const sessionDay=ref('')
+const mode=ref<'timeline'|'search'|'sessions'>(filters.query||filters.status?'search':route.query.view==='sessions'?'sessions':'timeline')
 const jump=ref<{day:string;id:string}>()
 function locate(day:string,id:string){
   jump.value={day,id}
@@ -48,6 +56,22 @@ let closed=false, version=0, timer=0
 async function post<T>(url:string,body?:unknown){
   return handle<T>(await fetch(base+url,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}))
 }
+const indexing=ref(false)
+async function textAction(action:'enable'|'disable'|'backfill'){
+  if(indexing.value)return
+  const prompt=action==='disable'?'Permanently remove all indexed OCR text and cancel indexing? Images and summaries remain.':
+    action==='enable'?'Save full recognized text for existing and future screenshots in the encrypted local archive? Text may include private messages and passwords.':
+    'Run local OCR on all saved screenshots without indexed text? This can take time and uses additional memory and disk space.'
+  if(!confirm(prompt))return
+  indexing.value=true
+  try{
+    const result=await post<{active:boolean}>(path+'/text/'+action)
+    if(action==='disable')filters.scope='all'
+    if(action==='backfill')message.value=result.active?'Queued for local indexing. Refresh to see progress.':'Queued. Start local processing in Screen context.'
+    await load()
+  }catch(e){error.value=String(e)}
+  finally{indexing.value=false}
+}
 function signal(){window.dispatchEvent(new Event('screen-status'))}
 function leave(){
   closed=true
@@ -62,6 +86,7 @@ async function open(){
   try{
     await post(path+'/open')
     opened.value=true
+    void fetch(base+'/review-labels',{cache:'no-store'}).then(r=>handle<Record<string,string>>(r)).then(v=>options.value=v).catch(e=>error.value=String(e))
     if(closed){leave();return}
     signal()
     if(mode.value==='search')await load()
@@ -75,7 +100,7 @@ async function load(page=0){
   error.value=''
   try{
     const {first,last,start,end}=filters
-    const result=await post<Results>(path,{...filters,first:first||null,last:last||null,start:start||null,end:end||null,page})
+    const result=await post<Results>(path,{...filters,natural:filters.scope!=='raw'&&filters.natural,first:first||null,last:last||null,start:start||null,end:end||null,page})
     if(id!==version)return
     data.value=result
     const ids=new Set(result.events.flatMap(e=>e.items.map(i=>i.id)))
@@ -104,6 +129,7 @@ function dateToday(){
 function preview(id:string){
   const index=photos.value.findIndex(p=>p.item.id===id)
   if(index<0)return
+  correction.value=''
   current.value=index
   zoom.value=broken.value=false
   viewing.value=true
@@ -134,7 +160,19 @@ async function remove(keys:string[]){
   }catch(e){error.value=String(e)}
   finally{deleting.value=false}
 }
+async function review(id:string,label:string){
+  if(!label||saving.value)return
+  saving.value=true
+  try{
+    await post('/observation/'+id+'?label='+encodeURIComponent(label))
+    viewer.value?.close()
+    message.value='Review saved for this screenshot.'
+    await load(data.value?.page)
+  }catch(e){error.value=String(e)}
+  finally{saving.value=false}
+}
 async function reprocess(id:string){
+  if(active.value?.entry.source==='Manual'&&!confirm('Replace your review with a fresh automatic observation?'))return
   try{
     const result=await post<{active:boolean}>('/reprocess/'+id)
     viewer.value?.close()
@@ -154,22 +192,25 @@ function turn(n:number){
     <div class="flex flex-wrap items-center gap-3">
       <nav class="flex gap-2 grow flex-wrap" aria-label="Screenshot views">
         <button class="act" :class="{primary:mode==='timeline'}" :aria-pressed="mode==='timeline'" @click="mode='timeline'"><Icon name="activity" :size="16"/> Timeline</button>
-        <button class="act" :class="{primary:mode==='search'}" :aria-pressed="mode==='search'" @click="mode='search'"><Icon name="search" :size="16"/> Search screenshots</button>
+        <button class="act" :class="{primary:mode==='sessions'}" :aria-pressed="mode==='sessions'" @click="mode='sessions'">Sessions</button>
+        <button class="act" :class="{primary:mode==='search'&&filters.status!=='review'}" :aria-pressed="mode==='search'&&filters.status!=='review'" @click="mode='search';if(filters.status==='review')filters.status=''"><Icon name="search" :size="16"/> Search screenshots</button>
+        <button class="act" :class="{primary:mode==='search'&&filters.status==='review'}" @click="Object.assign(filters,defaults(),{status:'review',grouped:false});mode='search'">Needs review</button>
       </nav>
       <RouterLink class="act" to="/dashboard/memory?tab=screens">Screen context</RouterLink>
       <RouterLink class="act" to="/dashboard/settings?section=screens">Screen privacy</RouterLink>
       <button v-if="mode==='search'||!opened" class="act" :disabled="loading" @click="opened?load(data?.page):open()"><Icon name="refreshCw" :size="15"/> Refresh</button>
     </div>
     <p v-if="!opened" role="status">{{error||'Opening local archive…'}}</p>
+    <ActivitySessions v-else-if="mode==='sessions'" :endpoint="base+path" :initial="sessionDay" @select="sessionDay=$event" @locate="locate"/>
     <Filmstrip v-else-if="mode==='timeline'" :endpoint="base+path" :jump="jump"/>
     <template v-else>
     <section class="panel grid gap-3">
       <div class="filters">
-        <label class="search">Search archive<input v-model="filters.query" type="search" maxlength="180" autocomplete="off" spellcheck="false" placeholder="Summary, app, date or evidence ID"></label>
+        <label class="search">Search archive<input v-model="filters.query" type="search" maxlength="180" autocomplete="off" spellcheck="false" :placeholder="filters.scope==='raw'?'Words visible on screen':filters.natural?'YouTube yesterday after 3 pm':'Summary, app, note or evidence ID'"></label>
         <label>Monitor<select v-model="filters.display"><option value="">All monitors</option><option v-for="id in data?.displays" :key="id" :value="id">{{id.replace(/^.*DISPLAY/i,'Display ')}}</option></select></label>
         <label>Foreground app<select v-model="filters.app"><option value="">All apps</option><option v-for="app in data?.apps" :key="app">{{app}}</option></select></label>
         <label>Show<select v-model="filters.status">
-          <option value="">All activity</option><option value="done">Processed</option><option value="queued">Pending</option>
+          <option value="">All activity</option><option value="review">Needs review</option><option value="reviewed">Reviewed</option><option value="done">Processed</option><option value="queued">Pending</option>
           <option value="failed">Failed</option><option value="gap">Skipped intervals</option><option value="incomplete">Missing images</option>
           <option value="manual">Manual captures</option><option value="automatic">Automatic captures</option>
         </select></label>
@@ -182,7 +223,33 @@ function turn(n:number){
         <button class="act" @click="dateToday">Today</button>
         <button class="act" @click="Object.assign(filters,defaults())">Reset</button>
       </div>
-      <small>Search uses saved summaries and metadata. Text visible only inside images isn't indexed. Skipped intervals use the current time zone and cover up to 30 days.</small>
+      <div class="flex flex-wrap items-center gap-3">
+        <label v-if="filters.scope!=='raw'" class="flex gap-2 items-center"><input type="checkbox" v-model="filters.natural">Natural language</label>
+        <select style="width:auto" aria-label="Saved items" v-model="filters.marked">
+          <option value="">All screenshots</option><option value="starred">Bookmarks</option><option value="notes">Annotated</option>
+        </select>
+        <select style="width:auto" aria-label="Search within" v-model="filters.scope">
+          <option value="all">{{data?.textEnabled?'Context, OCR & metadata':'Context & metadata'}}</option>
+          <option value="context">Context only</option>
+          <option v-if="data?.textEnabled" value="raw">Raw OCR only</option>
+        </select>
+        <button class="act" v-if="filters.natural&&filters.scope!=='raw'" @click="Object.assign(filters,defaults(),{query:'yesterday afternoon'})">Yesterday afternoon</button>
+        <button class="act" v-if="filters.natural&&filters.scope!=='raw'" @click="Object.assign(filters,defaults(),{query:'coding this week'})">Coding this week</button>
+      </div>
+      <small v-if="filters.natural&&data?.hints.length">Interpreted as {{data.hints.join(' · ')}}</small>
+      <small v-else>Open a screenshot to view its context and recognized text. Raw OCR searches literal words. Recognition may contain repeated lines from overlapping regions.</small>
+      <small v-if="data?.textEnabled">{{data.indexed}} with OCR · {{data.pending}} queued · {{data.failed}} failed</small>
+      <details v-if="data">
+        <summary class="cursor-pointer">Encrypted OCR search · {{data.textEnabled?'Enabled':'Off'}}</summary>
+        <div class="grid gap-2 mt-2">
+          <small>Recognized text can include sensitive information. Stored only in your local encrypted catalog, outside Markdown and chat. Turning this off deletes the text index.</small>
+          <small v-if="data.textEnabled">{{data.indexed}} indexed · {{data.pending}} queued · {{data.failed}} failed. Refresh to update counts. Indexing uses local processing.</small>
+          <div class="flex flex-wrap gap-2">
+            <button class="act" :disabled="indexing" @click="textAction(data.textEnabled?'disable':'enable')">{{data.textEnabled?'Disable and clear text':'Enable OCR search'}}</button>
+            <button class="act" :disabled="indexing" v-if="data.textEnabled" @click="textAction('backfill')">Index missing screenshots</button>
+          </div>
+        </div>
+      </details>
     </section>
     <div class="flex items-center gap-3 flex-wrap">
       <strong class="grow" aria-live="polite">{{loading?'Searching…':data?data.matches+' of '+data.total+' screenshots · '+data.skipped+' gap records':''}}</strong>
@@ -214,9 +281,10 @@ function turn(n:number){
             <span v-if="entry.items.length>1">{{entry.items.length}} frames</span>
           </button>
           <div v-else class="placeholder">{{entry.state==='gap'?'Skipped interval':'Unavailable'}}</div>
-          <header class="meta"><strong :title="entry.app">{{entry.app||labels[entry.state]}}</strong>
+          <header class="meta"><strong :title="entry.app">{{entry.starred?'★ ':''}}{{entry.app||labels[entry.state]}}</strong>
             <small>{{entry.display.replace(/^.*DISPLAY/i,'Display ')}}</small></header>
-          <p :title="entry.summary">{{entry.summary || (entry.state==='failed'?'Requeue this image in Screen context.':entry.state==='incomplete'?'Original or thumbnail unavailable.':'Awaiting local processing.')}}</p>
+          <small :title="entry.reason" :class="{'text-accent':entry.confidence==='Low'}">{{entry.confidence ? entry.confidence+' · '+entry.source : '—'}}</small>
+          <p :title="entry.note||entry.summary">{{entry.note || entry.summary || (entry.state==='failed'?'Requeue this image in Screen context.':entry.state==='incomplete'?'Original or thumbnail unavailable.':'Awaiting local processing.')}}</p>
           <footer class="meta">
             <button v-if="entry.items[0]?.id" class="text-accent text-sm" @click="locate(day,entry.items[0].id)">Show on timeline →</button>
             <small v-else>{{entry.items.length}} skipped</small>
@@ -244,11 +312,21 @@ function turn(n:number){
           <button class="act" @click="zoom=!zoom">{{zoom?'Fit':'100%'}}</button>
           <button class="act" autofocus @click="viewer?.close()">Close</button>
         </div>
+        <ScreenshotDetails :endpoint="base+path" :id="active.item.id" :terms="data?.terms">
         <div class="stage">
           <p v-if="broken" role="alert">Image unavailable. Close and refresh the archive.</p>
           <img v-else :key="active.item.id" :class="{zoom}" :src="image(active.item.id)" :alt="active.entry.app+' at '+active.item.time" @error="broken=true" draggable="false">
         </div>
-        <div class="flex items-center flex-wrap gap-2"><p class="grow">{{active.entry.summary||labels[active.entry.state]}}</p>
+        </ScreenshotDetails>
+        <div class="flex items-center flex-wrap gap-2"><p class="grow truncate">{{active.entry.note}}</p>
+          <template v-if="active.entry.state==='done'">
+            <button class="act" :disabled="saving" @click="review(active.item.id,'confirm')">Confirm</button>
+            <select style="max-width:19rem" aria-label="Correct observation" v-model="correction" @keydown.stop>
+              <option value="">Correct observation…</option>
+              <option v-for="(label,key) in options" :key="key" :value="key">{{label}}</option>
+            </select>
+            <button class="act primary" :disabled="!correction||saving" @click="review(active.item.id,correction)">Save correction</button>
+          </template>
           <button class="act" :disabled="active.entry.state==='running'" @click="reprocess(active.item.id)">Reprocess OCR</button>
           <button class="act danger" :disabled="deleting" @click="remove([active.item.id])">Delete this frame</button>
         </div>
@@ -265,7 +343,7 @@ function turn(n:number){
 .filters .search{width:min(100%,24rem)}
 .filters :is(input,select){min-width:0;width:100%}
 .shots{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr));grid-auto-rows:1fr;align-items:stretch}
-.shot{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:24px auto 24px 63px 34px;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--divider);border-radius:var(--radius-panel);overflow-wrap:anywhere;min-width:0}
+.shot{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:24px auto 24px 20px 63px 34px;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--divider);border-radius:var(--radius-panel);overflow-wrap:anywhere;min-width:0}
 .shot:has(input:checked){border-color:var(--color-accent)}
 .shot.gap{border-style:dashed;background:transparent}
 .shot p{font-size:14px;line-height:21px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
@@ -281,7 +359,7 @@ function turn(n:number){
 .pic img{aspect-ratio:16/9;object-fit:contain;width:100%}
 .pic span{position:absolute;bottom:8px;right:8px;padding:4px 9px;background:#000c;color:white;font-size:12px;border-radius:20px}
 @media(prefers-reduced-motion:no-preference){.pic img{transition:transform .2s}.pic:hover img{transform:scale(1.025)}}
-dialog.lightbox[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px;width:95vw;max-width:95vw;height:94dvh;max-height:94dvh;margin:auto;padding:16px}
+dialog.lightbox[open]{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px;width:95vw;max-width:95vw;height:94dvh;max-height:94dvh;margin:auto;padding:16px}
 .stage{min-width:0;min-height:0;overflow:auto;background:#090a0c;color:white;border-radius:var(--radius-control)}
 .stage img{width:100%;height:100%;object-fit:contain}
 .stage img.zoom{width:auto;max-width:none;height:auto;margin:auto}

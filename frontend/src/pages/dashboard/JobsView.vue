@@ -44,6 +44,7 @@ onMounted(refreshJobs)
 </script>
 <template>
   <div class="planner page-grid jobs">
+    <ScreenJobs v-if="screenControls" />
     <section class="panel grid grid-cols-1 gap-3">
       <div class="flex flex-wrap gap-3 items-center justify-between">
         <h2 class="grow">New reminder</h2>
@@ -94,7 +95,6 @@ onMounted(refreshJobs)
         </div>
       </div>
     </section>
-    <ScreenJobs v-if="screenControls" />
     <div ref="maintenance" class="min-w-0"><MemoryJobs /></div>
   </div>
 </template>

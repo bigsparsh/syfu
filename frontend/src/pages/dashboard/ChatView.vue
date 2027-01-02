@@ -14,6 +14,7 @@
         </span>
 
         <div class="ml-auto flex items-center gap-3">
+          <button v-if="screenControls" class="act" @click="privateOpen=true;privateChat?.showModal()">Ask memory</button>
           <button
             class="text-xs text-zinc-200 border border-white/20 px-2 py-1"
             :aria-expanded="toolsOpen"
@@ -291,10 +292,19 @@
         </details>
       </div>
     </aside>
+  <dialog v-if="screenControls" ref="privateChat" class="planner private-memory" aria-label="Ask local memory" @close="privateOpen=false">
+    <header class="flex justify-between items-center mb-3"><strong>Private memory assistant</strong>
+      <button class="act" @click="privateChat?.close()">Close</button></header>
+    <ActivityMemory v-if="privateOpen" @navigate="privateChat?.close()" />
+  </dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import ActivityMemory from './ActivityMemory.vue'
+import { screenControls } from '../../lib/desktop'
+const privateChat=ref<HTMLDialogElement>()
+const privateOpen=ref(false)
 import ItemMenu from './ItemMenu.vue'
 import { vActions } from './itemActions'
 import { computed, nextTick, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue'
@@ -835,6 +845,7 @@ function acknowledge() {
   if (visible && !document.hidden) emit('unread', false)
 }
 onDeactivated(() => {
+  privateChat.value?.close()
   visible = false
   menuOpen.value = false
 })
@@ -884,4 +895,10 @@ onActivated(() => {
   }
   .chat-composer > div:first-child > * { flex-shrink: 0 }
 }
+</style>
+
+<style scoped>
+dialog.private-memory{margin:auto;padding:20px;width:min(960px,94vw);max-height:90dvh;border-radius:var(--radius-panel);background:var(--surface);color:inherit;overflow:auto}
+dialog.private-memory:not([open]){display:none}
+dialog.private-memory::backdrop{background:#0009}
 </style>

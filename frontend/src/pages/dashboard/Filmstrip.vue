@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import ScreenshotDetails from './ScreenshotDetails.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { handle } from '../../lib/pointsApi'
 import Icon from '../../components/Icon.vue'
 
-type Frame={id:string;app:string;summary:string;missing:boolean}
+type Frame={label?:string;starred?:boolean;note?:string;confidence?:string;source?:string;reason?:string;role?:string;idle?:number;id:string;app:string;summary:string;missing:boolean}
 type Moment={key:string;utc:number;clock:string;manual:boolean;offset:number;frames:Record<string,Frame>}
 type Reel={day:string;days:string[];displays:string[];items:Moment[]}
 const props=defineProps<{endpoint:string;jump?:{day:string;id:string}}>()
 const reel=ref<Reel>(),day=ref(props.jump?.day||''),error=ref(''),loading=ref(false)
 const cursor=ref(0),playing=ref(false),speed=ref(1),scale=ref(1)
 const scroller=ref<HTMLElement>(),track=ref<HTMLElement>(),dialog=ref<HTMLDialogElement>()
+const editor=ref<HTMLElement>(),full=ref(false),scrubbing=ref(false)
+const annotation=ref<HTMLDialogElement>(),draft=ref(''),editing=ref<Frame>(),saving=ref(false)
+const noteError=ref('')
 const expanded=ref(''),zoom=ref(false),dragging=ref(false)
 const list=computed(()=>reel.value?.items||[])
 const monitors=computed(()=>reel.value?.displays||[])
@@ -44,6 +48,64 @@ const clips=computed(()=>list.value.map((m,i)=>{
   const distance=i+1<list.value.length?x(list.value[i+1]!.utc)-left:pitch.value
   return {m,i,left,width:Math.max(3,Math.min(pitch.value,distance)-3)}
 }))
+const heat=computed(()=>Array.from({length:24},(_,hour)=>{
+  const indices:number[]=[]
+  let engaged=0,idle=0
+  list.value.forEach((m,i)=>{
+    if(Number(m.clock.slice(0,2))!==hour||!hasImage(m))return
+    indices.push(i)
+    const frames=Object.values(m.frames).filter(f=>!f.missing)
+    if(frames.some(f=>f.idle===0))engaged++
+    else if(frames.every(f=>f.idle===1))idle++
+  })
+  const label=String(hour).padStart(2,'0')+':00'
+  return {hour,label,index:indices[0],n:indices.length,engaged,idle,
+    title:label+' · '+indices.length+' moments · '+engaged+' with input · '+idle+' idle'}
+}))
+const stars=computed(()=>list.value.flatMap((m,i)=>Object.entries(m.frames)
+  .filter(([,f])=>f.starred||f.note).map(([d,f])=>({i,id:f.id,title:(f.starred?'★ ':'')+m.clock+' · '+displayName(d)+' · '+(f.note||f.app)}))))
+let delta=0,wheelEnd=0
+function wheel(e:WheelEvent){
+  if(e.ctrlKey||e.shiftKey||!list.value.length)return
+  e.preventDefault()
+  const move=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY
+  if(Math.sign(move)!==Math.sign(delta))delta=0
+  delta+=move*(e.deltaMode===1?24:e.deltaMode===2?240:1)
+  const steps=Math.trunc(delta/60)
+  if(steps){delta-=steps*60;scrubbing.value=true;step(Math.max(-6,Math.min(6,steps)))}
+  clearTimeout(wheelEnd)
+  wheelEnd=window.setTimeout(()=>{scrubbing.value=false;delta=0},160)
+}
+function changedFull(){
+  full.value=document.fullscreenElement===editor.value
+  void nextTick(center)
+}
+async function fullscreen(){
+  try{
+    if(full.value)await document.exitFullscreen()
+    else await editor.value?.requestFullscreen()
+    editor.value?.focus()
+  }catch{error.value='Fullscreen unavailable in this window.'}
+}
+function annotate(frame:Frame){
+  playing.value=false
+  editing.value=frame
+  draft.value=frame.note||''
+  noteError.value=''
+  annotation.value?.showModal()
+}
+async function saveMark(frame:Frame,starred:boolean,note:string){
+  if(saving.value)return
+  saving.value=true
+  try{
+    await handle(await fetch(props.endpoint+'/mark/'+frame.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({starred,note})}))
+    frame.starred=starred
+    frame.note=note.trim()
+    annotation.value?.close()
+    error.value=''
+  }catch(e){if(annotation.value?.open)noteError.value=String(e);else error.value=String(e)}
+  finally{saving.value=false}
+}
 let seq=0,tick=0,refresh=0
 function center(){
   const el=scroller.value
@@ -126,7 +188,7 @@ function down(e:PointerEvent){
   scrub(e)
 }
 function keys(e:KeyboardEvent){
-  if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return
+  if(annotation.value?.open||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return
   if(!list.value.length)return
   if(e.key==='ArrowLeft')step(-1)
   else if(e.key==='ArrowRight')step(1)
@@ -144,16 +206,17 @@ function enlarge(display:string){
 }
 watch(scale,()=>void nextTick(center))
 onMounted(()=>{
+  document.addEventListener('fullscreenchange',changedFull)
   void load()
   refresh=window.setInterval(()=>{
-    if(!document.hidden&&!playing.value&&!dragging.value&&!loading.value&&!dialog.value?.open)void load(true)
+    if(!document.hidden&&!playing.value&&!dragging.value&&!loading.value&&!dialog.value?.open&&!annotation.value?.open&&!saving.value&&!scrubbing.value)void load(true)
   },60000)
 })
-onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
+onUnmounted(()=>{document.removeEventListener('fullscreenchange',changedFull);clearTimeout(wheelEnd);seq++;clearInterval(tick);clearInterval(refresh)})
 </script>
 
 <template>
-  <section class="editor panel" @keydown="keys">
+  <section ref="editor" tabindex="-1" class="editor panel" @keydown="keys">
     <header class="flex flex-wrap items-center gap-2">
       <button class="act" aria-label="Previous day" :disabled="!day" @click="moveDay(-1)">←</button>
       <input type="date" :value="day" aria-label="Timeline date" @change="choose(($event.target as HTMLInputElement).value)">
@@ -168,13 +231,20 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
     <p v-if="error" role="alert">{{error}}</p>
     <p v-if="!active" class="empty">{{loading?'Loading timeline…':'No captures on this day. Choose another recording date.'}}</p>
     <template v-else>
-      <div class="previews">
+      <div class="previews" @wheel="full&&wheel($event)">
         <article v-for="d in monitors" :key="d">
-          <header><strong>{{displayName(d)}}</strong><small class="truncate">{{active.frames[d]?.app}}</small></header>
+          <header><strong>{{displayName(d)}}</strong>
+            <small class="text-accent" v-if="active.frames[d]?.role">{{active.frames[d]?.role==='active'?'Focused':active.frames[d]?.role==='secondary'?'Secondary':'Focus unknown'}}{{active.frames[d]?.idle?' · Idle':''}}</small><small class="truncate">{{active.frames[d]?.app}}</small></header>
           <button v-if="active.frames[d]?.id&&!active.frames[d]?.missing" class="preview" @click="enlarge(d)" :aria-label="'Enlarge '+displayName(d)+' at '+active.clock">
-            <img :key="active.frames[d]!.id" :src="src(active.frames[d]!.id,dragging)" alt="Screenshot preview" draggable="false">
+            <img :key="active.frames[d]!.id" :src="src(active.frames[d]!.id,dragging||scrubbing)" alt="Screenshot preview" draggable="false">
           </button>
           <div v-else class="preview empty">{{active.frames[d]?.missing?'Frame unavailable':'No capture at this time'}}</div>
+          <small v-if="active.frames[d]?.confidence" :title="active.frames[d]?.reason">{{active.frames[d]?.confidence}} · {{active.frames[d]?.source}}</small>
+          <div v-if="active.frames[d]?.id&&!active.frames[d]?.missing" class="flex items-center gap-2">
+            <button class="act" :disabled="saving" :aria-pressed="!!active.frames[d]?.starred" @click="saveMark(active.frames[d]!,!active.frames[d]?.starred,active.frames[d]?.note||'')">{{active.frames[d]?.starred?'★ Saved':'☆ Bookmark'}}</button>
+            <button class="act" :disabled="saving" @click="annotate(active.frames[d]!)">{{active.frames[d]?.note?'Edit note':'Add note'}}</button>
+            <small class="truncate" :title="active.frames[d]?.note">{{active.frames[d]?.note}}</small>
+          </div>
           <p :title="active.frames[d]?.summary">{{active.frames[d]?.summary||'—'}}</p>
         </article>
       </div>
@@ -187,11 +257,25 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
           <button class="act" aria-label="Next moment" :disabled="cursor===list.length-1" @click="step(1)">❯</button>
           <select aria-label="Playback speed" v-model.number="speed"><option v-for="s in [0.5,1,2,4]" :value="s" :key="s">{{s}}×</option></select>
         </div>
+        <button class="act" @click="fullscreen">{{full?'Exit fullscreen':'Fullscreen'}}</button>
+        <select v-if="stars.length" style="max-width:12rem" aria-label="Bookmarks and notes" value="" @change="playing=false;seek(Number(($event.target as HTMLSelectElement).value));($event.target as HTMLSelectElement).value=''">
+          <option value="" disabled>Saved ({{stars.length}})</option>
+          <option v-for="item in stars" :key="item.id" :value="item.i">{{item.title}}</option>
+        </select>
         <button class="act" :disabled="latest()<0" @click="playing=false;seek(latest())">Latest</button>
         <button class="act" aria-label="Zoom timeline out" :disabled="scale<=0.25" @click="scale/=2">−</button>
         <button class="act" aria-label="Zoom timeline in" :disabled="scale>=4" @click="scale*=2">+</button>
       </div>
-      <div class="rail">
+      <div>
+        <div class="flex justify-between gap-2 flex-wrap"><small>Activity by hour · {{active.clock.slice(0,2)}}:00</small><small>Brighter = more samples with recent input · Gray = idle or unknown</small></div>
+        <div class="heat">
+          <button v-for="h in heat" :key="h.hour" :disabled="!h.n" :aria-label="h.title" :title="h.title" :class="{here:h.hour===Number(active.clock.slice(0,2))}" @click="playing=false;seek(h.index!)">
+            <i :style="{background:h.engaged?'var(--color-accent)':'var(--divider)',opacity:h.engaged?Math.min(1,.24+h.engaged/16):h.n?1:.24}"></i>
+            <small>{{h.label.slice(0,2)}}</small>
+          </button>
+        </div>
+      </div>
+      <div class="rail" @wheel="wheel">
         <div class="labels">
           <small>Local time</small>
           <strong v-for="d in monitors" :key="d">{{displayName(d)}}</strong>
@@ -202,7 +286,9 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
             <div class="ticks"><span v-for="mark in marks" :key="mark.x" :style="{left:mark.x+'px'}">{{mark.label}}</span></div>
             <div class="lane" v-for="d in monitors" :key="d">
               <div v-for="c in clips" :key="c.m.key" class="clip" :class="{current:c.i===cursor,missing:!c.m.frames[d]?.id||c.m.frames[d]?.missing}"
-                :title="c.m.clock+' · '+(c.m.frames[d]?.app||'No frame')" :style="{left:c.left+'px',width:c.width+'px'}">
+                :title="c.m.clock+' · '+(c.m.frames[d]?.label||c.m.frames[d]?.app||'No frame')" :style="{left:c.left+'px',width:c.width+'px'}">
+                <span v-if="c.m.frames[d]?.starred||c.m.frames[d]?.note" class="pin">{{c.m.frames[d]?.starred?'★':'●'}}</span>
+                <span v-if="c.width>32&&c.m.frames[d]?.label" class="caption">{{c.m.frames[d]?.label}}</span>
                 <img loading="lazy" v-if="c.m.frames[d]?.id&&!c.m.frames[d]?.missing" :src="src(c.m.frames[d]!.id,true)" alt="" draggable="false">
               </div>
             </div>
@@ -210,8 +296,16 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
           </div>
         </div>
       </div>
-      <small>Drag across a track to scrub. Use ← and → to step through moments. Click a preview to enlarge it.</small>
+      <small>Scroll or drag across a track to scrub. Shift + wheel pans. Use ← and → to step through moments. Click a preview to view the screenshot, context and raw OCR.</small>
     </template>
+    <dialog ref="annotation" class="panel note" aria-label="Screenshot note">
+      <form v-if="editing" class="grid gap-3" @submit.prevent="saveMark(editing,!!editing.starred,draft)">
+        <label>Private note · {{active?.clock}}<textarea v-model="draft" maxlength="500" rows="4" autofocus spellcheck="false"></textarea></label>
+        <small>{{draft.length}} / 500 · Clear and save to remove this note.</small>
+        <p v-if="noteError" role="alert">{{noteError}}</p>
+        <div class="flex gap-2"><button class="act primary" :disabled="saving">Save note</button><button class="act" type="button" @click="annotation?.close()">Cancel</button></div>
+      </form>
+    </dialog>
     <dialog ref="dialog" @close="expanded=''" class="planner large" aria-label="Expanded display">
       <template v-if="expanded&&active">
         <header class="flex items-center flex-wrap gap-2">
@@ -219,16 +313,30 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
           <button class="act" @click="zoom=!zoom">{{zoom?'Fit':'100%'}}</button>
           <button class="act" @click="dialog?.close()">Close</button>
         </header>
+        <ScreenshotDetails :endpoint="endpoint" :id="active.frames[expanded]?.missing?undefined:active.frames[expanded]?.id">
         <div class="stage">
           <img v-if="active.frames[expanded]?.id&&!active.frames[expanded]?.missing" :class="{zoom}" :src="src(active.frames[expanded]!.id)" alt="Full screenshot">
           <p v-else>No frame at this time</p>
         </div>
+        </ScreenshotDetails>
       </template>
     </dialog>
   </section>
 </template>
 
 <style scoped>
+.editor:fullscreen{overflow:auto;align-content:start;background:var(--surface);padding:16px}
+.editor:fullscreen .preview{max-height:54vh}
+.heat{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;margin-top:6px}
+.heat button{display:grid;gap:3px;justify-items:center;font-size:12px}
+.heat i{height:16px;border-radius:4px;width:100%}
+.heat .here i,.heat button:enabled:hover i{outline:2px solid currentColor;outline-offset:1px}
+@media(max-width:680px){.heat button:not(:nth-child(4n+1)) small{display:none}}
+.pin,.caption{position:absolute;z-index:1;background:#090b10db;color:white;font-size:11px;padding:1px 4px;pointer-events:none}
+.pin{top:0;left:0;color:#ffd270}.caption{bottom:0;left:0;right:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog.note{margin:auto;width:min(92vw,28rem);background:var(--surface);color:inherit}
+dialog.note:not([open]){display:none}
+.note textarea{display:block;width:100%;margin-top:8px}
 .editor{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;--row:60px}
 .editor :is(input[type=date],select){width:auto;max-width:100%;margin:0;min-height:36px}
 .previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
@@ -258,7 +366,7 @@ onUnmounted(()=>{seq++;clearInterval(tick);clearInterval(refresh)})
 .clip.missing{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--divider) 5px 7px)}
 .needle{pointer-events:none;width:2px;background:var(--color-accent);position:absolute;top:24px;bottom:0}
 .needle:before{content:'';position:absolute;left:-5px;border-inline:6px solid transparent;border-top:9px solid var(--color-accent)}
-dialog.large[open]{display:grid;grid-template-rows:auto minmax(0,1fr);gap:10px;width:95vw;max-width:95vw;height:94dvh;max-height:94dvh}
+dialog.large[open]{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:10px;width:95vw;max-width:95vw;height:94dvh;max-height:94dvh}
 .stage{overflow:auto;background:#090a0c}
 .stage img.zoom{width:auto;height:auto;max-width:none;margin:auto}
 </style>

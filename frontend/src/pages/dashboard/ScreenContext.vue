@@ -2,8 +2,8 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { handle } from '../../lib/pointsApi'
 const props=defineProps<{compact?:boolean}>()
-type Job={counts:Record<string,number>;processing:{active:boolean;stage:string;warning:string}}
-type Group={display:string;start:string;end:string;summary:string;ids:string[]}
+type Job={counts:Record<string,number>;processing:{vision:boolean;vision_warning:string;unclear:number;failures:number;elapsed:number;active:boolean;stage:string;warning:string}}
+type Group={confidence:string;source:string;display:string;start:string;end:string;summary:string;ids:string[]}
 type Context={days:string[];groups:Group[];folder:string}
 const base='/api/desktop/screens'
 const job=ref<Job>()
@@ -11,6 +11,19 @@ const data=ref<Context>()
 const day=ref('')
 const busy=ref(false)
 const error=ref('')
+const notice=ref('')
+async function visionAction(retry=false){
+  if(!job.value || busy.value)return
+  if(retry && !confirm('Reprocess all low-confidence screenshots locally? Existing estimates will remain until each replacement is ready.'))return
+  busy.value=true
+  try{
+    const url=retry?'/reprocess-unclear':'/vision?enabled='+!job.value.processing.vision
+    const result=await handle<{count:number;active:boolean}>(await fetch(base+url,{method:'POST'}))
+    notice.value=retry?result.count+' queued. '+(result.active?'':'Start local processing to continue.'):'Vision preference saved.'
+    await refresh()
+  }catch(e){error.value=String(e)}
+  finally{busy.value=false}
+}
 let timer:number
 let request=0
 async function refresh(){
@@ -49,8 +62,23 @@ onUnmounted(()=>{request++;window.clearInterval(timer)})
     </header>
     <p v-if="error" role="alert">{{error}}</p>
     <template v-if="job">
-      <p>Windows OCR · Qwen3 4B via local Ollama</p>
+      <div class="grid gap-2 rounded-xl border border-[var(--divider)] p-4">
+        <div class="flex items-center flex-wrap gap-3">
+          <strong class="grow">Local visual analysis</strong>
+          <label class="flex items-center gap-2"><input type="checkbox" role="switch" :disabled="busy" :checked="job.processing.vision" @change="visionAction()">{{job.processing.vision?'Enabled':'Disabled'}}</label>
+        </div>
+        <p>Windows OCR runs first. When text is ambiguous or the screen is mostly visual, Qwen3-VL 2B can inspect a resized image through local Ollama.</p>
+        <small>High confidence indicates recognizable controls. Medium indicates a likely match. Low means the evidence needs review. These are estimates.</small>
+        <div class="flex flex-wrap items-center gap-2">
+          <RouterLink class="act" to="/dashboard/timeline?review=1">Review unclear ({{job.processing.unclear}})</RouterLink>
+          <button class="act" :disabled="busy || !job.processing.unclear" @click="visionAction(true)">Reprocess unclear</button>
+        </div>
+        <p v-if="job.processing.vision_warning" role="alert">{{job.processing.vision_warning}}</p>
+        <small v-if="notice" role="status">{{notice}}</small>
+      </div>
       <p>{{job.counts.done || 0}} processed · {{job.counts.waiting || 0}} queued · {{job.counts.running || 0}} running · {{job.counts.deferred || 0}} deferred · {{job.counts.failed || 0}} failed</p>
+      <small v-if="job.processing.elapsed">Current image · {{job.processing.elapsed}}s elapsed</small>
+      <small v-if="job.processing.failures">{{job.processing.failures}} consecutive processing issues</small>
       <p v-if="job.processing.warning" role="alert">{{job.processing.warning}}</p>
       <div class="flex flex-wrap items-center gap-2">
         <button class="act primary" :disabled="busy" @click="action(job.processing.active?'pause':'start')">{{job.processing.active?'Pause processing':'Start local processing'}}</button>
@@ -63,7 +91,7 @@ onUnmounted(()=>{request++;window.clearInterval(timer)})
       </div>
     </template>
     <template v-if="!compact">
-      <small>Processing is independent of capture. SYFU keeps OCR text in memory and writes broad activity estimates and evidence IDs to daily plaintext files outside your vault. Deleting screenshots updates those files.</small>
+      <small>Processing is independent of capture. OCR text stays in memory unless you enable encrypted OCR search in Timeline. Daily plaintext files outside your vault contain broad activity estimates and evidence IDs. Deleting screenshots updates those files.</small>
       <RouterLink class="text-accent justify-self-start" to="/dashboard/timeline">Browse screenshot timeline</RouterLink>
       <small class="break-all">{{data?.folder}}</small>
     </template>
@@ -81,7 +109,7 @@ onUnmounted(()=>{request++;window.clearInterval(timer)})
     <article v-for="g in data.groups" :key="g.ids[0]" class="grid gap-2 sm:grid-cols-[9rem_1fr]">
       <time class="text-accent tabular-nums">{{g.start}}{{g.end!==g.start?' – '+g.end:''}}<small class="block">{{g.display}}</small></time>
       <div class="min-w-0">
-        <p>{{g.summary}}</p>
+        <p>{{g.summary}}</p><small>{{g.confidence}} · {{g.source}}</small>
         <details><summary class="cursor-pointer text-sm">{{g.ids.length}} sample{{g.ids.length===1?'':'s'}} · Evidence IDs</summary>
           <code v-for="id in g.ids" :key="id" class="block break-all text-xs">{{id}}</code>
         </details>

@@ -11,14 +11,24 @@ from pydantic import BaseModel, Field, model_validator
 
 from syfu import screen_windows as windows
 from syfu.screen_archive import Archive
-from syfu import accountability
+from syfu import accountability, screen_vision, behavior, activity_memory
 from syfu.screen_timeline import Filters, timeline, filmstrip
 from syfu.screen_context import Processor, grouped
+
+
+class FrameMark(BaseModel):
+    starred: bool
+    note: str = Field(default="",max_length=500)
+
+
+class Budget(BaseModel):
+    gib: float = Field(ge=0,le=1048576,allow_inf_nan=False)
 
 
 class Preferences(BaseModel):
     displays: list[str] = Field(default_factory=list,max_length=64)
     always: bool = False
+    idle_minutes: int = Field(default=5,ge=1,le=120)
 
     @model_validator(mode="before")
     @classmethod
@@ -63,7 +73,11 @@ class Controller:
         self.enabled = False
         self.until = 0
         self.epoch = 0
+        self.memory_access = False
+        self.memory_generation = 0
         self.scoring = False
+        self.snapshot_warning = ""
+        self.snapshot_lock = threading.Lock()
         self.archive_open = False
         self.viewers = set()
         self.expire_at = 0
@@ -74,7 +88,13 @@ class Controller:
         self.quit_app = quit_app
         self.leases = []
         self.next_slot = None
+        self.alerts = {}
+        self.failures = {}
+        self.connected = set()
+        self.focus = None
+        self.idle = None
         self.tray = windows.Tray(self)
+        threading.Thread(target=self.monitor_health,daemon=True,name="display-health").start()
         threading.Thread(target=self.collect,daemon=True,name="screen-collector").start()
 
     @property
@@ -90,9 +110,55 @@ class Controller:
                 return t
         return None
 
+    def warning(self,key,text):
+        if text:
+            if self.alerts.get(key)!=text:
+                self.alerts[key]=text
+                self.tray.alert(text)
+        else:
+            self.alerts.pop(key,None)
+
+    def monitor_health(self):
+        while True:
+            try:
+                connected = {m["id"] for m in windows.monitors()}
+                with self.guard:
+                    self.connected = connected
+                    self.focus = windows.focused_display()
+                    self.idle = windows.idle_seconds()
+                    self.warning("monitor",None)
+                    for d in self.settings.displays:
+                        self.warning("offline"+d,
+                            d+" disconnected. Capture resumes on reconnection."
+                            if self.enabled and d not in connected else None)
+                    self.warning("processing","Local processing failed repeatedly. Check OCR languages and Ollama in Jobs."
+                                 if self.processor.active and self.processor.failures>=3 else None)
+                    self.warning("storage",self.processor.message if not self.processor.active and
+                                 self.processor.message else None)
+                    self.warning("notes","Daily notes failed to sync. Check Screen context."
+                                 if self.processor.dirty else None)
+                    self.warning("slow","Screen processing is taking longer than expected."
+                                 if self.processor.status()["elapsed"]>180 else None)
+            except Exception:
+                with self.guard:
+                    self.warning("monitor","Unable to check monitor availability.")
+            time.sleep(5)
+
+    def capture_result(self,display,failure):
+        with self.guard:
+            n = self.failures.get(display,0)+1 if failure else 0
+            self.failures[display]=n
+            self.warning("capture"+display,display+" missed three or more captures. Check Jobs."
+                         if n>=3 else None)
+
     def jobs(self):
         with self.guard:
-            return dict(self.archive.jobs(),processing=self.processor.status(),automatic=bool(self.leases),status=self.indicator(),
+            monitors = [dict(display=d,selected=d in self.settings.displays,connected=d in self.connected,
+                             focused=d==self.focus,failures=self.failures.get(d,0),
+                             **self.archive.monitor_status(d))
+                        for d in sorted(self.connected.union(self.settings.displays))]
+            return dict(self.archive.jobs(),monitors=monitors,idle=self.idle,
+                        threshold=self.settings.idle_minutes,alerts=list(self.alerts.values()),processing=self.processor.status(),automatic=bool(self.leases),status=self.indicator(),
                         next=self.schedule(),enabled=self.enabled)
 
     def collect(self):
@@ -126,11 +192,18 @@ class Controller:
                         pending.append(display)
                 if pending:
                     failures = dict.fromkeys(pending,reason) if reason else self.capture(pending,epoch,slot)
+                    if not reason:
+                        for display in pending:
+                            detail=failures.get(display)
+                            if not detail or detail not in ("Locked or inactive desktop","Excluded application visible",
+                                                             "Monitor disconnected","Capture cancelled."):
+                                self.capture_result(display,detail)
                     for display,detail in failures.items():
                         self.archive.tick(slot,display,detail)
             except Exception:
                 self.pause()
-
+                with self.guard:
+                    self.warning("collector","Capture paused after an error. Check disk space and resume.")
 
     def indicator(self):
         if not self.enabled:
@@ -210,7 +283,7 @@ class Controller:
                     warnings.append("Automatic capture could not start. Check your monitors, storage and tray.")
             if self.startup.ocr and not self.processor.active:
                 try:
-                    if not self.tray.ready.is_set() or self.archive.usage()["low"]:
+                    if not self.tray.ready.is_set() or self.archive.usage()["disk_low"]:
                         raise RuntimeError()
                     self.processor.control("start")
                     if not self.processor.active:
@@ -234,6 +307,16 @@ class Controller:
             raise
         self.leases = handles
 
+    def record_plan(self,day):
+        with self.snapshot_lock:
+            if not self.scoring:
+                return
+            try:
+                accountability.snapshot(self.archive,day)
+                self.snapshot_warning = ""
+            except Exception:
+                self.snapshot_warning = "Could not save today's plan. Historical dates may use current plans."
+
     def capture(self,displays,epoch,slot=None):
         if not self.taking.acquire(False):
             return dict.fromkeys(displays,"Another capture is in progress.")
@@ -243,43 +326,81 @@ class Controller:
             pref = self.settings
             if self.archive.usage()["low"]:
                 self.pause()
-                return dict.fromkeys(displays,"Capture paused to protect free disk space.")
+                with self.guard:
+                    self.warning("collector","Capture paused. Check the image budget and free disk space.")
+                return dict.fromkeys(displays,"Capture paused. Check the image budget and free disk space.")
 
             def inspect(display):
-                return windows.inspect(display,pref.blocked) if self.eligible(epoch) else None
+                if not self.eligible(epoch):
+                    raise windows.CaptureSkip("Capture cancelled.")
+                return windows.inspect(display,pref.blocked)
 
-            # Grab each eligible display before spending time encoding PNGs.
+            idle = windows.idle_seconds()
+            focused = windows.focused_display()
             for display in displays:
-                try:
-                    before = inspect(display)
-                    if not before:
-                        failures[display]="Unavailable, locked, excluded or outside capture hours."
-                        continue
-                    if not self.eligible(epoch) or (slot and not 0<=time.time()-slot<=4):
-                        failures[display]="Cancelled or missed capture window."
-                        continue
-                    stamp = datetime.now().astimezone()
-                    image = windows.grab(before[0])
-                    frames.append((display,before,image,stamp))
-                    if inspect(display)!=before:
-                        failures[display]="Screen changed during capture."
-                except Exception:
-                    failures[display]="Unable to verify or capture this display."
+                for attempt in range(2):
+                    image = None
+                    try:
+                        if attempt:
+                            time.sleep(.12)
+                        before = inspect(display)
+                        if not before:
+                            failures[display]="Unable to verify visible windows."
+                            continue
+                        if slot and not 0<=time.time()-slot<=4:
+                            failures[display]="Missed capture window."
+                            break
+                        if not self.eligible(epoch):
+                            raise windows.CaptureSkip("Capture cancelled.")
+                        stamp = datetime.now().astimezone()
+                        started = time.monotonic()
+                        image = windows.grab(before[0])
+                        after = inspect(display)
+                        if not after or before[0]!=after[0] or set(before[2])!=set(after[2]):
+                            failures[display]="Screen changed during both capture attempts."
+                            continue
+                        role = "unknown" if not focused else "active" if display==focused else "secondary"
+                        activity = (role,idle,None if idle is None else int(idle>=pref.idle_minutes*60),
+                                    round((time.monotonic()-started)*1000))
+                        frames.append((display,before,image,stamp,activity))
+                        image = None
+                        failures.pop(display,None)
+                        break
+                    except windows.CaptureSkip as exc:
+                        failures[display]=str(exc)
+                        break
+                    except Exception:
+                        failures[display]="Unable to verify or capture this display."
+                    finally:
+                        if image is not None:
+                            image.close()
             batch = str(slot) if slot else "manual-batch-"+secrets.token_hex(16)
-            for display,before,image,stamp in frames:
-                if display in failures:
-                    continue
+            for display,before,image,stamp,activity in frames:
+                # Pixels are frozen. Recheck privacy and topology at commit without
+                # discarding a safe frame just because an unrelated window moved.
+                def safe():
+                    current = inspect(display)
+                    return current and current[0]==before[0] and self.eligible(epoch)
                 try:
-                    self.archive.save(image,display,before[1],
-                        lambda:inspect(display)==before,batch,stamp)
+                    self.archive.save(image,display,before[1],safe,batch,stamp,activity)
+                except windows.CaptureSkip as exc:
+                    failures[display]=str(exc)
                 except HTTPException as exc:
+                    if exc.status_code==507:
+                        self.pause()
+                        with self.guard:
+                            self.warning("collector",exc.detail)
                     failures[display]=exc.detail
                 except Exception:
                     self.pause()
                     failures[display]="Capture paused. Check storage and Windows permissions."
+                    with self.guard:
+                        self.warning("collector",failures[display])
+            if self.scoring and any(display not in failures for display, *_ in frames):
+                threading.Thread(target=self.record_plan,args=(frames[0][3].date(),),daemon=True).start()
             return failures
         finally:
-            for _,_,image,_ in frames:
+            for _,_,image,_,_ in frames:
                 image.close()
             self.taking.release()
 
@@ -312,7 +433,9 @@ def routes(root,reopen,quit_app,lifecycle):
         except HTTPException:
             return False
 
-    def startup():
+    def startup(index_text=False):
+        if index_text:
+            service().processor.configure_text("enable")
         if not tray_available():
             return False
         c = service()
@@ -328,6 +451,12 @@ def routes(root,reopen,quit_app,lifecycle):
             current.processor.control("pause")
 
     lifecycle["stop"] = shutdown
+
+    @router.put("/budget")
+    def budget(value: Budget):
+        c = service()
+        c.archive.save_settings(value.model_dump(),3)
+        return c.state()
 
     @router.put("/startup")
     def configure_startup(preference: Startup):
@@ -346,6 +475,55 @@ def routes(root,reopen,quit_app,lifecycle):
         c.processor.control(action)
         return c.jobs()
 
+    @router.post("/vision")
+    def vision(enabled:bool):
+        c = service()
+        with c.archive.lock:
+            c.archive.save_settings({"vision":enabled},4)
+            c.processor.generation += 1
+            c.processor.vision = enabled
+            c.processor.vision_warning = ""
+        return {"vision":enabled}
+
+    @router.post("/reprocess-unclear")
+    def retry_unclear():
+        c = service()
+        with c.archive.transaction() as db:
+            count = db.execute("""UPDATE processing SET state='deferred' WHERE state='done'
+                AND capture IN (SELECT capture FROM observations WHERE confidence='Low')""").rowcount
+            db.execute("""DELETE FROM retries WHERE capture IN (SELECT capture FROM processing
+                JOIN observations USING(capture) WHERE state='deferred' AND confidence='Low')""")
+            c.archive.refill(db)
+        return dict(count=count,active=c.processor.active)
+
+    @router.get("/review-labels")
+    def labels():
+        return screen_vision.LABELS
+
+    @router.post("/observation/{key}")
+    def review_observation(key:UUID,label:str):
+        c = service()
+        if label!="confirm" and label not in screen_vision.LABELS:
+            raise HTTPException(422,"Choose a review label.")
+        with c.archive.lock:
+            with c.archive.transaction() as db:
+                row = db.execute("""SELECT date(utc/1000+offset_minutes*60,'unixepoch'),s.summary
+                    FROM captures c JOIN processing p ON p.capture=c.id JOIN sessions s ON s.id=c.id
+                    WHERE c.id=? AND c.state='stored' AND p.state='done'""",(key.hex,)).fetchone()
+                if not row:
+                    raise HTTPException(409,"Refresh after processing finishes.")
+                if label!="confirm":
+                    db.execute("DELETE FROM sessions WHERE id=?",(key.hex,))
+                    db.execute("DELETE FROM summaries WHERE capture=?",(key.hex,))
+                    db.execute("INSERT INTO sessions VALUES(?,?)",(key.hex,screen_vision.LABELS[label]))
+                    db.execute("INSERT INTO summaries VALUES(?,?)",(key.hex,screen_vision.LABELS[label]))
+                    db.execute("INSERT INTO evidence VALUES(?,?)",(key.hex,key.hex))
+                db.execute("INSERT OR REPLACE INTO observations VALUES(?,?,?,?)",
+                    (key.hex,"Reviewed","Manual","Confirmed by you" if label=="confirm" else "Corrected by you"))
+                db.execute("DELETE FROM scores")
+            c.processor.sync(row[0])
+        return {"saved":True}
+
     @router.post("/reprocess/{key}")
     def reprocess(key:UUID):
         c = service()
@@ -362,10 +540,11 @@ def routes(root,reopen,quit_app,lifecycle):
     def context(day:str=""):
         c = service()
         with c.archive.lock:
-            groups = grouped(c.archive.db)
-            days = sorted({g["day"] for g in groups},reverse=True)
+            days = [r[0] for r in c.archive.db.execute("""SELECT DISTINCT
+                date(utc/1000+offset_minutes*60,'unixepoch') AS day FROM captures c
+                JOIN sessions s ON s.id=c.id WHERE c.state='stored' ORDER BY day DESC""")]
             selected = day or (days[0] if days else "")
-            return dict(days=days,groups=[g for g in reversed(groups) if g["day"]==selected],
+            return dict(days=days,groups=grouped(c.archive.db,selected)[::-1],
                         folder=str(c.archive.root/"screen-context"))
 
     @router.post("/context-folder")
@@ -406,9 +585,11 @@ def routes(root,reopen,quit_app,lifecycle):
         status = current.indicator()
         if current.processor.active:
             status += " / Local OCR on"
+        if current.alerts:
+            status += " / Check Jobs"
         if current.startup_warning:
             status += " / Check startup settings"
-        return {"enabled":bool(current.enabled or current.processor.active or current.startup_warning),
+        return {"enabled":bool(current.enabled or current.processor.active or current.startup_warning or current.alerts),
                 "status":status}
 
     @router.get("")
@@ -430,6 +611,10 @@ def routes(root,reopen,quit_app,lifecycle):
         with c.guard:
             c.stop()
             c.archive.save_settings(pref.model_dump())
+            for d in set(c.settings.displays)-set(pref.displays):
+                c.warning("offline"+d,None)
+                c.warning("capture"+d,None)
+                c.failures.pop(d,None)
             c.settings = pref
             c.expire_at = 0
             c.expire()
@@ -462,6 +647,7 @@ def routes(root,reopen,quit_app,lifecycle):
                         c.next_slot=(int(time.time())//300+1)*300
                     c.enabled = True
                 c.until = 0
+                c.warning("collector",None)
             elif action=="pause":
                 if until is not None and not time.time()<until<253402300799:
                     raise HTTPException(422,"Choose a future time.")
@@ -473,17 +659,48 @@ def routes(root,reopen,quit_app,lifecycle):
             c.notify()
         return c.state()
 
+    @router.get("/insights/access")
+    def memory_access():
+        return dict(enabled=service().memory_access)
+
+    @router.post("/insights/access")
+    def set_memory_access(enabled:bool):
+        c = service()
+        with c.guard:
+            c.memory_generation += 1
+            c.memory_access = enabled
+        return dict(enabled=enabled)
+
+    @router.post("/insights")
+    def insights(request:activity_memory.Request,response:Response):
+        c = service()
+        generation = c.memory_generation
+        def allowed():
+            return c.memory_access and generation==c.memory_generation
+        if not allowed():
+            raise HTTPException(403,"Enable local activity memory first.")
+        response.headers["Cache-Control"] = "no-store"
+        return activity_memory.consolidate(c.archive,request,allowed)
+
+    @router.get("/behavior")
+    def behavior_report(day:date,minimum:int=25):
+        if not 1900<=day.year<=9998 or minimum not in (25,45,60):
+            raise HTTPException(422,"Choose a supported date and focus threshold.")
+        return behavior.report(service().archive,day,minimum)
+
     @router.get("/accountability")
     def scorecard(day:date,week:bool=False):
         c = service()
         if not 1900<=day.year<=9998:
             raise HTTPException(422,"Choose a date between 1900 and 9998.")
-        return accountability.report(c.archive,day,week,c.scoring)
+        return dict(accountability.report(c.archive,day,week,c.scoring),snapshotWarning=c.snapshot_warning)
 
     @router.post("/accountability/scoring")
     def scoring(enabled:bool):
         c = service()
         c.scoring = enabled
+        if enabled:
+            c.record_plan(date.today())
         return {"enabled":enabled}
 
     @router.post("/accountability/review")
@@ -512,6 +729,67 @@ def routes(root,reopen,quit_app,lifecycle):
             raise HTTPException(409,"Reopen the timeline to browse screenshots.")
         return timeline(c.archive,filters)
 
+    @router.post("/timeline/{viewer}/mark/{key}")
+    def mark(viewer:UUID,key:UUID,edit:FrameMark):
+        c = service()
+        if viewer not in c.viewers:
+            raise HTTPException(409,"Open the timeline first.")
+        with c.archive.transaction() as db:
+            if not db.execute("SELECT 1 FROM captures WHERE id=? AND state='stored'",(key.hex,)).fetchone():
+                raise HTTPException(404,"Capture unavailable.")
+            if edit.starred or edit.note.strip():
+                db.execute("INSERT OR REPLACE INTO frame_marks VALUES(?,?,?)",
+                           (key.hex,edit.starred,edit.note.strip()))
+            else:
+                db.execute("DELETE FROM frame_marks WHERE capture=?",(key.hex,))
+        return {"saved":True}
+
+    @router.post("/timeline/{viewer}/text/{action}")
+    def text_search(viewer:UUID,action:Literal["enable","disable","backfill"]):
+        c = service()
+        if viewer not in c.viewers:
+            raise HTTPException(409,"Open the timeline first.")
+        c.processor.configure_text(action)
+        return {"active":c.processor.active}
+
+    @router.get("/timeline/{viewer}/details/{key}")
+    def frame_details(viewer:UUID,key:UUID,response:Response):
+        c = service()
+        if viewer not in c.viewers:
+            raise HTTPException(409,"Open the timeline first.")
+        response.headers["Cache-Control"] = "private, no-store"
+        with c.archive.lock:
+            row = c.archive.db.execute("""SELECT s.summary,o.confidence,o.reason,o.source,
+                p.state AS processing,t.body,q.failed FROM captures c
+                LEFT JOIN sessions s ON s.id=c.id
+                LEFT JOIN observations o ON o.capture=c.id
+                LEFT JOIN processing p ON p.capture=c.id
+                LEFT JOIN frame_text t ON t.capture=c.id
+                LEFT JOIN text_queue q ON q.capture=c.id
+                WHERE c.id=? AND c.state='stored'""",(key.hex,)).fetchone()
+            if not row:
+                raise HTTPException(404,"Screenshot unavailable.")
+            result = dict(row)
+            enabled = bool(c.archive.settings(5).get("enabled"))
+            if not enabled:
+                result["body"] = None
+            return dict(result,enabled=enabled,active=c.processor.active)
+
+    @router.get("/timeline/{viewer}/sessions")
+    def sessions_day(viewer:UUID,day:date|None=None):
+        c = service()
+        if viewer not in c.viewers:
+            raise HTTPException(409,"Open the timeline before browsing.")
+        with c.archive.lock:
+            days = [r[0] for r in c.archive.db.execute("""SELECT DISTINCT
+                date(utc/1000+offset_minutes*60,'unixepoch') AS d FROM captures
+                WHERE state='stored' AND slot NOT LIKE 'manual-%' ORDER BY d DESC""")]
+        selected = day or (date.fromisoformat(days[0]) if days else date.today())
+        if not 1900<=selected.year<=9998:
+            raise HTTPException(422,"Choose a date between 1900 and 9998.")
+        report = accountability.report(c.archive,selected,False,c.scoring,include_sessions=True)
+        return dict(day=selected,days=days,sessions=report["days"][0]["sessions"])
+
     @router.get("/timeline/{viewer}/filmstrip")
     def filmstrip_day(viewer:UUID,day:date|None=None):
         c = service()
@@ -528,7 +806,8 @@ def routes(root,reopen,quit_app,lifecycle):
         c = service()
         if not c.viewing:
             raise HTTPException(409,"Open the archive first.")
-        return Response(c.archive.image(key.hex,thumb),media_type="image/png",
+        data = c.archive.image(key.hex,thumb)
+        return Response(data,media_type="image/webp" if data.startswith(b"RIFF") else "image/png",
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
 
     def selection(a,scope):

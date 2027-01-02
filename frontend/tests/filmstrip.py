@@ -16,8 +16,13 @@ def run():
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE captures(id,utc,offset_minutes,display,app,state,slot,digest);
+        CREATE TABLE capture_info(capture,role,idle);
+        CREATE TABLE frame_marks(capture,starred,note);
+        CREATE TABLE frame_text(capture,body);
+        CREATE TABLE text_queue(capture,failed);
+        CREATE TABLE observations(capture,confidence,source,reason);
         CREATE TABLE processing(capture,state);
-        CREATE TABLE summaries(capture,summary);
+        CREATE TABLE sessions(id,summary);
         CREATE TABLE ticks(slot,display,result);
     """)
     archive=SimpleNamespace(lock=threading.Lock(),db=db)
@@ -32,7 +37,7 @@ def run():
             db.execute("INSERT INTO captures VALUES(?,?,?,?,?,?,?,?)",
                        (key,t*1000+d*20,0,f"DISPLAY{d}","app","stored",
                         str(t) if i<31 else "manual-batch-sample",key))
-            db.execute("INSERT INTO summaries VALUES(?,?)",(key,f"Topic {i}" + (" long observation"*18 if d==1 else "")))
+            db.execute("INSERT INTO sessions VALUES(?,?)",(key,f"Topic {i}" + (" long observation"*18 if d==1 else "")))
     result=filmstrip(archive)
     assert len(result["items"])==32
     assert len(result["items"][-1]["frames"])==2

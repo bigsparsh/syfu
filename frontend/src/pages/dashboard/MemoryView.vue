@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActivityMemory from './ActivityMemory.vue'
 import ScreenContext from './ScreenContext.vue'
 import { desktop, screenControls } from '../../lib/desktop'
 import Icon from '../../components/Icon.vue'
@@ -19,8 +20,8 @@ type Note = { mode: Mode; version: string; id: string; title: string; body: stri
 type Library = { notes: Note[]; enabled: boolean; last: string | null }
 const library = ref<Library>({ notes: [], enabled: false, last: null })
 const route = useRoute()
-const tabs = ['Library', 'Processing', 'History', ...(screenControls ? ['Screen context' as const] : [])] as const
-const tab = ref<typeof tabs[number]>(screenControls && route.query.tab==='screens' ? 'Screen context' : route.query.tab === 'processing' ? 'Processing' : 'Library')
+const tabs = ['Library', 'Processing', 'History', ...(screenControls ? ['Screen context' as const, 'Intelligent memory' as const] : [])] as const
+const tab = ref<typeof tabs[number]>(screenControls && route.query.tab==='insights' ? 'Intelligent memory' : screenControls && route.query.tab==='screens' ? 'Screen context' : route.query.tab === 'processing' ? 'Processing' : 'Library')
 const folder = ref('')
 const index = computed(() => library.value.notes.find(isIndex))
 const categories = computed(() => [...new Set(library.value.notes.map(category))].sort())
@@ -244,7 +245,8 @@ async function change(n?: Note, remove = false) {
         preferences, ideas and next actions in the shared Thoughts folder. Generated notes are excluded from chat recall by default.</p>
       <RouterLink class="underline text-accent" to="/dashboard/jobs">Manage in Jobs</RouterLink>
     </div>
-    <ScreenContext v-if="tab === 'Screen context'" />
+    <ActivityMemory v-if="tab === 'Intelligent memory'" />
+    <ScreenContext v-else-if="tab === 'Screen context'" />
     <MemorySafety v-else-if="tab !== 'Library'" :history="tab === 'History'" :notes="library.notes" @changed="load()" />
   </section>
 </template>

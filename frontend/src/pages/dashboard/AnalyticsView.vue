@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { screenControls } from '../../lib/desktop'
 import { useRoute } from 'vue-router'
+import BehaviorView from './BehaviorView.vue'
 import Accountability from './Accountability.vue'
 const route = useRoute()
 import { computed, ref } from 'vue'
@@ -75,10 +76,12 @@ function download() {
 <template>
   <section class="planner page-grid">
     <nav v-if="screenControls" class="flex flex-wrap gap-2" aria-label="Analytics">
-      <RouterLink class="act" :class="{primary:route.query.tab!=='accountability'}" to="/dashboard/analytics">Weekly report</RouterLink>
+      <RouterLink class="act" :class="{primary:route.query.tab!=='accountability'&&route.query.tab!=='behavior'}" to="/dashboard/analytics">Weekly report</RouterLink>
       <RouterLink class="act" :class="{primary:route.query.tab==='accountability'}" to="/dashboard/analytics?tab=accountability">Accountability</RouterLink>
+      <RouterLink class="act" :class="{primary:route.query.tab==='behavior'}" to="/dashboard/analytics?tab=behavior">Behavioral analytics</RouterLink>
     </nav>
-    <Accountability v-if="screenControls && route.query.tab==='accountability'" />
+    <BehaviorView v-if="screenControls && route.query.tab==='behavior'" />
+    <Accountability v-else-if="screenControls && route.query.tab==='accountability'" />
     <template v-else>
     <div class="flex flex-wrap gap-2">
       <button class="act" @click="move(-7)">Previous week</button>
